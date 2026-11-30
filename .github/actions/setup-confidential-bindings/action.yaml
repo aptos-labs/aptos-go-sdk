@@ -22,14 +22,18 @@ runs:
         repository: ${{ inputs.repository }}
         path: confidential-asset-bindings
         ref: ${{ inputs.ref }}
+        persist-credentials: false
 
     - shell: bash
+      env:
+        INPUT_REF: ${{ inputs.ref }}
+        INPUT_REPOSITORY: ${{ inputs.repository }}
       run: |
         set -euo pipefail
         ROOT="${GITHUB_WORKSPACE}"
         BIND="${ROOT}/confidential-asset-bindings/bindings/go"
         if [ ! -f "${BIND}/go.mod" ]; then
-          echo "::error::Expected ${BIND}/go.mod — ref ${{ inputs.ref }} on ${{ inputs.repository }} must include bindings/go."
+          echo "::error::Expected ${BIND}/go.mod — ref ${INPUT_REF} on ${INPUT_REPOSITORY} must include bindings/go."
           exit 1
         fi
         cd "${ROOT}/v2"

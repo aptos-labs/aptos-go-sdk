@@ -21,6 +21,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: ${{ env.GIT_SHA }}
+          persist-credentials: false
 
       # Coverage is the only CI job that compiles inside v2/. The rest of
       # CI (lint, vet, unit tests) operates on v1 only and goes through
