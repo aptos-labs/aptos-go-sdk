@@ -28,6 +28,9 @@ on:
       - ".github/workflows/codecov.yaml"
       - ".github/actions/setup-confidential-bindings/**"
 
+permissions:
+  contents: read
+
 jobs:
   confidentialasset-nocgo:
     name: v2 confidentialasset (CGO off)

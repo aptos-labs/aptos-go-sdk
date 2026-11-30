@@ -10,6 +10,9 @@ on:
 env:
   GIT_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
 
+permissions:
+  contents: read
+
 jobs:
   coverage:
     name: Generate Coverage Report
