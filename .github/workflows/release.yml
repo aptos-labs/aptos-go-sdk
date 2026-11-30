@@ -145,6 +145,8 @@ jobs:
         with:
           app-id: ${{ vars.GO_RELEASE_APP_ID }}
           private-key: ${{ secrets.GO_RELEASE_APP_PRIVATE_KEY }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
 
       - name: Create GitHub-signed annotated tag and publish Release
         env:
