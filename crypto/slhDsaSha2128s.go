@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"reflect"
+	"unsafe"
 
 	"github.com/aptos-labs/aptos-go-sdk/bcs"
 	"github.com/aptos-labs/aptos-go-sdk/internal/util"
@@ -93,6 +95,34 @@ func slhDsaPrivateKeyFromThreeSeeds(threeSeeds []byte) (slhdsa.PrivateKey, error
 	return priv, nil
 }
 
+func (key *SlhDsaSha2128sPrivateKey) isInitialized() bool {
+	if key == nil || key.Inner.ID != slhdsa.SHA2_128s {
+		return false
+	}
+	full, err := key.Inner.MarshalBinary()
+	return err == nil && len(full) == SlhDsaSha2128sSecretKeyLength
+}
+
+func zeroByteSliceField(v reflect.Value, name string) {
+	f := v.FieldByName(name)
+	if !f.IsValid() || f.Kind() != reflect.Slice || f.Type().Elem().Kind() != reflect.Uint8 || !f.CanAddr() {
+		return
+	}
+	//nolint:gosec // circl does not expose a Clear/Zero method on slhdsa.PrivateKey
+	s := reflect.NewAt(f.Type(), unsafe.Pointer(f.UnsafeAddr())).Elem().Bytes()
+	clear(s)
+}
+
+func zeroSlhDsaPrivateKey(k *slhdsa.PrivateKey) {
+	v := reflect.ValueOf(k).Elem()
+	zeroByteSliceField(v, "seed")
+	zeroByteSliceField(v, "prfKey")
+	if pub := v.FieldByName("publicKey"); pub.IsValid() && pub.Kind() == reflect.Struct && pub.CanAddr() {
+		zeroByteSliceField(pub, "seed")
+		zeroByteSliceField(pub, "root")
+	}
+}
+
 // region SlhDsaSha2128sPrivateKey MessageSigner implementation
 
 // SignMessage signs a message and returns the raw [SlhDsaSha2128sSignature].
@@ -102,6 +132,9 @@ func slhDsaPrivateKeyFromThreeSeeds(threeSeeds []byte) (slhdsa.PrivateKey, error
 // Implements:
 //   - [MessageSigner]
 func (key *SlhDsaSha2128sPrivateKey) SignMessage(msg []byte) (Signature, error) {
+	if !key.isInitialized() {
+		return nil, errors.New("SLH-DSA-SHA2-128s private key is not initialized")
+	}
 	sigBytes, err := slhdsa.SignDeterministic(&key.Inner, slhdsa.NewMessage(msg), nil)
 	if err != nil {
 		return nil, fmt.Errorf("SLH-DSA-SHA2-128s signing failed: %w", err)
@@ -131,6 +164,9 @@ func (key *SlhDsaSha2128sPrivateKey) VerifyingKey() VerifyingKey {
 
 // PublicKey returns the [SlhDsaSha2128sPublicKey] associated with the private key.
 func (key *SlhDsaSha2128sPrivateKey) PublicKey() *SlhDsaSha2128sPublicKey {
+	if !key.isInitialized() {
+		return &SlhDsaSha2128sPublicKey{}
+	}
 	return &SlhDsaSha2128sPublicKey{Inner: key.Inner.PublicKey()}
 }
 
@@ -143,6 +179,9 @@ func (key *SlhDsaSha2128sPrivateKey) PublicKey() *SlhDsaSha2128sPublicKey {
 // Implements:
 //   - [CryptoMaterial]
 func (key *SlhDsaSha2128sPrivateKey) Bytes() []byte {
+	if !key.isInitialized() {
+		return nil
+	}
 	full, err := key.Inner.MarshalBinary()
 	if err != nil || len(full) < SlhDsaSha2128sPrivateKeyLength {
 		return nil
@@ -159,6 +198,9 @@ func (key *SlhDsaSha2128sPrivateKey) Bytes() []byte {
 // Implements:
 //   - [CryptoMaterial]
 func (key *SlhDsaSha2128sPrivateKey) FromBytes(input []byte) error {
+	if key == nil {
+		return errors.New("SLH-DSA-SHA2-128s private key receiver is nil")
+	}
 	parsed, err := ParsePrivateKey(input, PrivateKeyVariantSlhDsaSha2128s, false)
 	if err != nil {
 		return err
@@ -213,6 +255,9 @@ func (key *SlhDsaSha2128sPrivateKey) FromHex(hexStr string) error {
 
 // ToAIP80 formats the private key to an AIP-80 compliant string
 func (key *SlhDsaSha2128sPrivateKey) ToAIP80() (string, error) {
+	if !key.isInitialized() {
+		return "", errors.New("SLH-DSA-SHA2-128s private key is not initialized")
+	}
 	return FormatPrivateKey(key.ToHex(), PrivateKeyVariantSlhDsaSha2128s)
 }
 
@@ -223,7 +268,11 @@ func (key *SlhDsaSha2128sPrivateKey) String() string {
 
 // Clear zeros out the private key material from memory.
 func (key *SlhDsaSha2128sPrivateKey) Clear() {
-	key.Inner = slhdsa.PrivateKey{ID: slhdsa.SHA2_128s}
+	if key == nil {
+		return
+	}
+	zeroSlhDsaPrivateKey(&key.Inner)
+	key.Inner = slhdsa.PrivateKey{}
 }
 
 // endregion
@@ -249,14 +298,28 @@ type SlhDsaSha2128sPublicKey struct {
 // SlhDsaPublicKey is an alias for [SlhDsaSha2128sPublicKey].
 type SlhDsaPublicKey = SlhDsaSha2128sPublicKey
 
+func (key *SlhDsaSha2128sPublicKey) isInitialized() bool {
+	if key == nil || key.Inner.ID != slhdsa.SHA2_128s {
+		return false
+	}
+	raw, err := key.Inner.MarshalBinary()
+	return err == nil && len(raw) == SlhDsaSha2128sPublicKeyLength
+}
+
 // Verify verifies a message with the public key and [Signature].
-// Returns false if the signature is not a [SlhDsaSha2128sSignature], or verification fails.
+// Returns false if the signature is not a [SlhDsaSha2128sSignature], the key is uninitialized, or verification fails.
 //
 // Implements:
 //   - [VerifyingKey]
 func (key *SlhDsaSha2128sPublicKey) Verify(msg []byte, sig Signature) bool {
+	if !key.isInitialized() {
+		return false
+	}
 	switch sig := sig.(type) {
 	case *SlhDsaSha2128sSignature:
+		if sig == nil {
+			return false
+		}
 		return slhdsa.Verify(&key.Inner, slhdsa.NewMessage(msg), sig.Bytes(), nil)
 	default:
 		return false
@@ -290,6 +353,9 @@ func (key *SlhDsaSha2128sPublicKey) ToAnyPublicKey() *AnyPublicKey {
 // Implements:
 //   - [CryptoMaterial]
 func (key *SlhDsaSha2128sPublicKey) Bytes() []byte {
+	if !key.isInitialized() {
+		return nil
+	}
 	out, err := key.Inner.MarshalBinary()
 	if err != nil {
 		return nil
@@ -302,6 +368,9 @@ func (key *SlhDsaSha2128sPublicKey) Bytes() []byte {
 // Implements:
 //   - [CryptoMaterial]
 func (key *SlhDsaSha2128sPublicKey) FromBytes(input []byte) error {
+	if key == nil {
+		return errors.New("SLH-DSA-SHA2-128s public key receiver is nil")
+	}
 	if len(input) != SlhDsaSha2128sPublicKeyLength {
 		return fmt.Errorf("invalid SLH-DSA-SHA2-128s public key size %d, expected %d", len(input), SlhDsaSha2128sPublicKeyLength)
 	}
@@ -337,6 +406,10 @@ func (key *SlhDsaSha2128sPublicKey) FromHex(hexStr string) error {
 // Implements:
 //   - [bcs.Marshaler]
 func (key *SlhDsaSha2128sPublicKey) MarshalBCS(ser *bcs.Serializer) {
+	if !key.isInitialized() {
+		ser.SetError(errors.New("SLH-DSA-SHA2-128s public key is not initialized"))
+		return
+	}
 	ser.WriteBytes(key.Bytes())
 }
 
@@ -383,6 +456,9 @@ func (s *SlhDsaSha2128sSignature) ToAnySignature() *AnySignature {
 // Implements:
 //   - [CryptoMaterial]
 func (s *SlhDsaSha2128sSignature) Bytes() []byte {
+	if s == nil {
+		return nil
+	}
 	return s.Inner[:]
 }
 
@@ -391,6 +467,9 @@ func (s *SlhDsaSha2128sSignature) Bytes() []byte {
 // Implements:
 //   - [CryptoMaterial]
 func (s *SlhDsaSha2128sSignature) FromBytes(input []byte) error {
+	if s == nil {
+		return errors.New("SLH-DSA-SHA2-128s signature receiver is nil")
+	}
 	if len(input) != SlhDsaSha2128sSignatureLength {
 		return fmt.Errorf("invalid SLH-DSA-SHA2-128s signature size %d, expected %d", len(input), SlhDsaSha2128sSignatureLength)
 	}
@@ -423,6 +502,10 @@ func (s *SlhDsaSha2128sSignature) FromHex(hexStr string) error {
 // Implements:
 //   - [bcs.Marshaler]
 func (s *SlhDsaSha2128sSignature) MarshalBCS(ser *bcs.Serializer) {
+	if s == nil {
+		ser.SetError(errors.New("SLH-DSA-SHA2-128s signature is nil"))
+		return
+	}
 	ser.WriteBytes(s.Bytes())
 }
 
@@ -483,6 +566,9 @@ func (ea *SlhDsaSha2128sAuthenticator) Signature() Signature {
 // Implements:
 //   - [AccountAuthenticatorImpl]
 func (ea *SlhDsaSha2128sAuthenticator) Verify(msg []byte) bool {
+	if ea == nil || ea.PubKey == nil || ea.Sig == nil {
+		return false
+	}
 	return ea.PubKey.Verify(msg, ea.Sig)
 }
 
@@ -491,6 +577,10 @@ func (ea *SlhDsaSha2128sAuthenticator) Verify(msg []byte) bool {
 // Implements:
 //   - [bcs.Marshaler]
 func (ea *SlhDsaSha2128sAuthenticator) MarshalBCS(ser *bcs.Serializer) {
+	if ea == nil || ea.PubKey == nil || ea.Sig == nil {
+		ser.SetError(errors.New("SLH-DSA-SHA2-128s authenticator is not initialized"))
+		return
+	}
 	ser.Struct(ea.PubKey)
 	ser.Struct(ea.Sig)
 }
@@ -519,7 +609,8 @@ var (
 	_ CryptoMaterial           = (*SlhDsaSha2128sPublicKey)(nil)
 	_ bcs.Struct               = (*SlhDsaSha2128sPublicKey)(nil)
 	_ Signature                = (*SlhDsaSha2128sSignature)(nil)
-	_ CryptoMaterial           = (*SlhDsaSha2128sPublicKey)(nil)
+	_ CryptoMaterial           = (*SlhDsaSha2128sSignature)(nil)
+	_ bcs.Struct               = (*SlhDsaSha2128sSignature)(nil)
 	_ AccountAuthenticatorImpl = (*SlhDsaSha2128sAuthenticator)(nil)
 	_ bcs.Struct               = (*SlhDsaSha2128sAuthenticator)(nil)
 )

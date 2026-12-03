@@ -16,7 +16,7 @@ const (
 	PrivateKeyVariantEd25519   PrivateKeyVariant = "ed25519"
 	PrivateKeyVariantSecp256k1 PrivateKeyVariant = "secp256k1"
 	PrivateKeyVariantSecp256r1 PrivateKeyVariant = "secp256r1"
-	PrivateKeyVariantSlhDsa    PrivateKeyVariant = "slhdsa"
+	PrivateKeyVariantSlhDsa    PrivateKeyVariant = "slh-dsa-sha2-128s"
 )
 
 // AIP80Prefixes maps key variants to their AIP-80 prefix strings.
@@ -25,7 +25,7 @@ var AIP80Prefixes = map[PrivateKeyVariant]string{
 	PrivateKeyVariantEd25519:   "ed25519-priv-",
 	PrivateKeyVariantSecp256k1: "secp256k1-priv-",
 	PrivateKeyVariantSecp256r1: "secp256r1-priv-",
-	PrivateKeyVariantSlhDsa:    "slhdsa-priv-",
+	PrivateKeyVariantSlhDsa:    "slh-dsa-sha2-128s-priv-",
 }
 
 // FormatPrivateKey formats a private key to AIP-80 compliant string.
@@ -36,14 +36,10 @@ func FormatPrivateKey(privateKey any, keyType PrivateKeyVariant) (string, error)
 	var hexStr string
 	switch v := privateKey.(type) {
 	case string:
-		// Remove AIP-80 prefix if present
-		if strings.HasPrefix(v, prefix) {
-			parts := strings.Split(v, "-")
-			if len(parts) != 3 {
-				return "", errors.New("invalid AIP-80 private key format: expected format is type-priv-hex")
-			}
-			v = parts[2]
-		}
+		// Remove AIP-80 prefix if present. Prefixes may themselves contain
+		// hyphens (e.g. "slh-dsa-sha2-128s-priv-"), so strip by prefix rather
+		// than splitting on "-".
+		v = strings.TrimPrefix(v, prefix)
 
 		bytes, err := util.ParseHex(v)
 		if err != nil {
@@ -88,11 +84,7 @@ func ParsePrivateKey(value any, keyType PrivateKeyVariant, strict ...bool) ([]by
 			}
 			return bytes, nil
 		} else if strings.HasPrefix(v, prefix) {
-			parts := strings.Split(v, "-")
-			if len(parts) != 3 {
-				return nil, errors.New("invalid AIP-80 private key format")
-			}
-			return util.ParseHex(parts[2])
+			return util.ParseHex(strings.TrimPrefix(v, prefix))
 		}
 		return nil, errors.New("private key must be AIP-80 compliant when strict mode is enabled")
 	case []byte:

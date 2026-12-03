@@ -38,7 +38,10 @@ const (
 	SlhDsaSha2128sPrivateKeyLength = 48
 )
 
-var aptosHardenedPathRegex = regexp.MustCompile(`^m/44'/637'/[0-9]+'/[0-9]+'/[0-9]+'?$`)
+var (
+	aptosHardenedPathRegex       = regexp.MustCompile(`^m/44'/637'/[0-9]+'/[0-9]+'/[0-9]+'?$`)
+	slhDsaAptosHardenedPathRegex = regexp.MustCompile(`^m/44'/637'/[0-9]+'/[0-9]+'/[0-9]+'$`)
+)
 
 // NormalizeMnemonic trims whitespace, lowercases each word, and joins with single spaces.
 func NormalizeMnemonic(mnemonic string) string {
@@ -94,9 +97,9 @@ func SplitPath(path string) ([]uint32, error) {
 				return nil, fmt.Errorf("invalid path segment %q", part)
 			}
 			value = value*10 + uint64(ch-'0')
-		}
-		if value > 0xFFFFFFFF {
-			return nil, fmt.Errorf("path segment out of range: %q", part)
+			if value > 0xFFFFFFFF {
+				return nil, fmt.Errorf("path segment out of range: %q", part)
+			}
 		}
 		segments[i] = uint32(value)
 	}
@@ -130,11 +133,23 @@ func ckdPriv(parent derivedKeys, index uint32) derivedKeys {
 	return deriveKey(parent.chainCode, data)
 }
 
-// IsValidSlhDsaHardenedPath reports whether path is "m" or a fully hardened path
-// (every segment suffixed with '). SLH-DSA has no key homomorphism, so only
-// hardened derivation is possible. Unlike [IsValidHardenedPath] this is not
-// restricted to the Aptos BIP-44 shape, matching the TypeScript SDK.
+// IsValidSlhDsaHardenedPath reports whether path matches the strict Aptos
+// BIP-44 hardened path format m/44'/637'/{account}'/{change}'/{address}' with
+// every segment hardened and within [0, HardenedOffset). SLH-DSA has no key
+// homomorphism, so only hardened derivation is supported.
 func IsValidSlhDsaHardenedPath(path string) bool {
+	if !slhDsaAptosHardenedPathRegex.MatchString(path) {
+		return false
+	}
+	for _, part := range strings.Split(path, "/")[1:] {
+		if _, err := parseSegment(strings.TrimSuffix(part, "'")); err != nil {
+			return false
+		}
+	}
+	return true
+}
+
+func isValidRawHardenedPath(path string) bool {
 	if path == "m" {
 		return true
 	}
@@ -162,20 +177,19 @@ func parseSegment(cleaned string) (uint32, error) {
 			return 0, fmt.Errorf("invalid path segment %q", cleaned)
 		}
 		value = value*10 + uint64(ch-'0')
-	}
-	if value >= HardenedOffset {
-		return 0, fmt.Errorf("path segment out of range: %q", cleaned)
+		if value >= HardenedOffset {
+			return 0, fmt.Errorf("path segment out of range: %q", cleaned)
+		}
 	}
 	return uint32(value), nil
 }
 
-// DeriveSlhDsaSha2128sPrivateKey derives the 48-byte SLH-DSA-SHA2-128s private
-// key (three 16-byte seeds) from a BIP-39 seed and hardened path, matching
-// SlhDsaSha2128sPrivateKey.fromDerivationPath in the TypeScript SDK: SLIP-0010
-// with the custom "SLH-DSA-SHA2-128s seed" HMAC key, then
-// threeSeeds = derivedKey (32 bytes) || derivedChainCode[0:16].
-func DeriveSlhDsaSha2128sPrivateKey(path string, seed []byte) ([]byte, error) {
-	if !IsValidSlhDsaHardenedPath(path) {
+// deriveSlhDsaSha2128sRaw performs SLIP-0010 derivation with the custom
+// "SLH-DSA-SHA2-128s seed" HMAC key for any fully hardened path (including "m").
+// Exported callers should use [DeriveSlhDsaSha2128sPrivateKey], which enforces
+// the Aptos m/44'/637'/a'/c'/i' path format.
+func deriveSlhDsaSha2128sRaw(path string, seed []byte) ([]byte, error) {
+	if !isValidRawHardenedPath(path) {
 		return nil, fmt.Errorf("invalid SLH-DSA hardened derivation path: %q", path)
 	}
 	current := deriveKey([]byte(Slip10SlhDsaSha2128sSeed), seed)
@@ -195,6 +209,18 @@ func DeriveSlhDsaSha2128sPrivateKey(path string, seed []byte) ([]byte, error) {
 	threeSeeds = append(threeSeeds, current.key...)
 	threeSeeds = append(threeSeeds, current.chainCode[:16]...)
 	return threeSeeds, nil
+}
+
+// DeriveSlhDsaSha2128sPrivateKey derives the 48-byte SLH-DSA-SHA2-128s private
+// key (three 16-byte seeds) from a BIP-39 seed and a strict Aptos BIP-44
+// hardened path (m/44'/637'/a'/c'/i'): SLIP-0010 with the custom
+// "SLH-DSA-SHA2-128s seed" HMAC key, then
+// threeSeeds = derivedKey (32 bytes) || derivedChainCode[0:16].
+func DeriveSlhDsaSha2128sPrivateKey(path string, seed []byte) ([]byte, error) {
+	if !IsValidSlhDsaHardenedPath(path) {
+		return nil, fmt.Errorf("invalid Aptos SLH-DSA hardened derivation path: %q", path)
+	}
+	return deriveSlhDsaSha2128sRaw(path, seed)
 }
 
 // DeriveEd25519PrivateKey derives a 32-byte Ed25519 seed from a BIP-39 seed and hardened path.

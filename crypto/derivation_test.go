@@ -56,6 +56,11 @@ func TestSlhDsaSha2128sPrivateKeyFromDerivationPath(t *testing.T) {
 	if _, err := SlhDsaSha2128sPrivateKeyFromDerivationPath(mnemonic, "m/44'/637'/0'/0'/0", ""); err == nil {
 		t.Fatal("expected error for non-hardened path")
 	}
+	for _, badPath := range []string{"m", "m/0'", "m/44'/60'/0'/0'/0'", "m/44'/637'/0'/0'/0'/0'"} {
+		if _, err := SlhDsaSha2128sPrivateKeyFromDerivationPath(mnemonic, badPath, ""); err == nil {
+			t.Fatalf("expected error for non-Aptos derivation path %q", badPath)
+		}
+	}
 	if _, err := SlhDsaSha2128sPrivateKeyFromDerivationPath("invalid mnemonic", hd.DefaultDerivationPath, ""); err == nil {
 		t.Fatal("expected error for invalid mnemonic")
 	}

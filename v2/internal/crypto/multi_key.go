@@ -34,8 +34,11 @@ type MultiKey struct {
 //
 // Implements [VerifyingKey].
 func (key *MultiKey) Verify(msg []byte, signature Signature) bool {
+	if key == nil {
+		return false
+	}
 	sig, ok := signature.(*MultiKeySignature)
-	if !ok {
+	if !ok || sig == nil {
 		return false
 	}
 
@@ -73,6 +76,9 @@ func (key *MultiKey) Verify(msg []byte, signature Signature) bool {
 	for sigIndex, keyIndex := range bitmapIndices {
 		if sigIndex >= len(sig.Signatures) {
 			return false // Signature index out of bounds
+		}
+		if key.PubKeys[keyIndex] == nil || sig.Signatures[sigIndex] == nil {
+			return false
 		}
 		auth := &AccountAuthenticator{}
 		err := auth.FromKeyAndSignature(key.PubKeys[keyIndex], sig.Signatures[sigIndex])
@@ -145,10 +151,20 @@ func (key *MultiKey) MarshalBCS(ser *bcs.Serializer) {
 // Implements [bcs.Unmarshaler].
 func (key *MultiKey) UnmarshalBCS(des *bcs.Deserializer) {
 	length := des.Uleb128()
+	if des.Error() != nil {
+		return
+	}
+	if length > uint32(MaxMultiKeySignatures) {
+		des.SetError(fmt.Errorf("MultiKey cannot have more than %d public keys, got %d", MaxMultiKeySignatures, length))
+		return
+	}
 	key.PubKeys = make([]*AnyPublicKey, length)
 	for i := range length {
 		key.PubKeys[i] = &AnyPublicKey{}
 		des.Struct(key.PubKeys[i])
+		if des.Error() != nil {
+			return
+		}
 	}
 	key.SignaturesRequired = des.U8()
 }
@@ -261,12 +277,28 @@ func (e *MultiKeySignature) MarshalBCS(ser *bcs.Serializer) {
 // Implements [bcs.Unmarshaler].
 func (e *MultiKeySignature) UnmarshalBCS(des *bcs.Deserializer) {
 	length := des.Uleb128()
+	if des.Error() != nil {
+		return
+	}
+	if length > uint32(MaxMultiKeySignatures) {
+		des.SetError(fmt.Errorf("MultiKeySignature cannot have more than %d signatures, got %d", MaxMultiKeySignatures, length))
+		return
+	}
 	e.Signatures = make([]*AnySignature, length)
 	for i := range length {
 		e.Signatures[i] = &AnySignature{}
 		des.Struct(e.Signatures[i])
+		if des.Error() != nil {
+			return
+		}
 	}
 	e.Bitmap.UnmarshalBCS(des)
+	if des.Error() != nil {
+		return
+	}
+	if len(e.Bitmap.Indices()) != len(e.Signatures) {
+		des.SetError(fmt.Errorf("MultiKeySignature bitmap has %d bits set, expected %d signatures", len(e.Bitmap.Indices()), len(e.Signatures)))
+	}
 }
 
 // MultiKeyAuthenticator is an authenticator for MultiKey signatures.
@@ -421,12 +453,18 @@ func (bm *MultiKeyBitmap) MarshalBCS(ser *bcs.Serializer) {
 // UnmarshalBCS deserializes the bitmap from BCS following the Aptos BitVec format.
 func (bm *MultiKeyBitmap) UnmarshalBCS(des *bcs.Deserializer) {
 	bm.numBits = des.U16()
+	if des.Error() != nil {
+		return
+	}
 	if bm.numBits > uint16(MaxMultiKeySignatures) {
 		des.SetError(fmt.Errorf("bitmap num_bits %d exceeds maximum %d", bm.numBits, MaxMultiKeySignatures))
 		return
 	}
 
 	length := des.Uleb128()
+	if des.Error() != nil {
+		return
+	}
 	expectedLen := (uint32(bm.numBits) + 7) / 8
 	if length != expectedLen {
 		des.SetError(fmt.Errorf("bitmap bytes length mismatch: expected %d for %d bits, got %d", expectedLen, bm.numBits, length))
@@ -434,6 +472,10 @@ func (bm *MultiKeyBitmap) UnmarshalBCS(des *bcs.Deserializer) {
 	}
 	if length > uint32(MaxMultiKeyBitmapBytes) {
 		des.SetError(fmt.Errorf("bitmap must be at most %d bytes, got %d", MaxMultiKeyBitmapBytes, length))
+		return
+	}
+	if int(length) > des.Remaining() {
+		des.SetError(fmt.Errorf("bitmap length %d exceeds remaining %d bytes", length, des.Remaining()))
 		return
 	}
 	bm.inner = make([]byte, length)
