@@ -1,8 +1,14 @@
 package crypto
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"fmt"
+	"os"
+	"reflect"
 	"testing"
+	"unsafe"
 
 	"github.com/aptos-labs/aptos-go-sdk/v2/internal/bcs"
 	"github.com/aptos-labs/aptos-go-sdk/v2/internal/types"
@@ -1266,6 +1272,7 @@ func TestSlhDsaKeyGeneration(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotNil(t, key)
 	assert.NotNil(t, key.VerifyingKey())
+	assert.Equal(t, 48, SlhDsaPrivateKeySize)
 	assert.Len(t, key.Bytes(), SlhDsaPrivateKeySize)
 }
 
@@ -1328,6 +1335,15 @@ func TestSlhDsaPublicKey_AuthKey(t *testing.T) {
 	authKey := pubKey.AuthKey()
 	assert.NotNil(t, authKey)
 	assert.Len(t, authKey.Bytes(), AuthenticationKeyLength)
+
+	signer := NewSlhDsaSingleSigner(key)
+	anyPub := pubKey.ToAnyPublicKey()
+	assert.Equal(t, signer.AuthKey(), authKey)
+	assert.Equal(t, anyPub.AuthKey(), authKey)
+
+	fromPub := &AuthenticationKey{}
+	fromPub.FromPublicKey(pubKey)
+	assert.Equal(t, signer.AuthKey(), fromPub)
 }
 
 func TestSlhDsaPublicKey_Scheme(t *testing.T) {
@@ -1483,7 +1499,236 @@ func TestSlhDsaPrivateKey_ToAIP80(t *testing.T) {
 	aip80, err := key.ToAIP80()
 	require.NoError(t, err)
 	assert.True(t, len(aip80) > 0)
-	assert.Contains(t, aip80, "slhdsa-priv-")
+	assert.Equal(t, "slh-dsa-sha2-128s-priv-"+key.ToHex(), aip80)
+
+	// Must round-trip through FromHex and strict ParsePrivateKey.
+	key2 := &SlhDsaPrivateKey{}
+	require.NoError(t, key2.FromHex(aip80))
+	assert.Equal(t, key.Bytes(), key2.Bytes())
+	assert.Equal(t, key.VerifyingKey().Bytes(), key2.VerifyingKey().Bytes())
+
+	parsed, err := ParsePrivateKey(aip80, PrivateKeyVariantSlhDsa, true)
+	require.NoError(t, err)
+	assert.Equal(t, key.Bytes(), parsed)
+
+	formatted, err := FormatPrivateKey(aip80, PrivateKeyVariantSlhDsa)
+	require.NoError(t, err)
+	assert.Equal(t, aip80, formatted)
+}
+
+func TestSlhDsaPrivateKey_FullSecretKeyImport(t *testing.T) {
+	t.Parallel()
+	key, err := GenerateSlhDsaPrivateKey()
+	require.NoError(t, err)
+
+	full, err := key.Inner.MarshalBinary()
+	require.NoError(t, err)
+	require.Len(t, full, SlhDsaSecretKeySize)
+
+	fromFull := &SlhDsaPrivateKey{}
+	require.NoError(t, fromFull.FromBytes(full))
+	assert.Equal(t, key.Bytes(), fromFull.Bytes())
+
+	bad := make([]byte, len(full))
+	copy(bad, full)
+	bad[len(bad)-1] ^= 0xff
+	require.Error(t, (&SlhDsaPrivateKey{}).FromBytes(bad))
+}
+
+func TestSlhDsaZeroValueKeysDoNotPanic(t *testing.T) {
+	t.Parallel()
+	var zeroPriv SlhDsaPrivateKey
+	assert.NotPanics(t, func() {
+		_, err := zeroPriv.SignMessage([]byte("hello"))
+		require.Error(t, err)
+	})
+	assert.Nil(t, zeroPriv.Bytes())
+	_, err := zeroPriv.ToAIP80()
+	require.Error(t, err)
+	assert.NotPanics(t, func() {
+		pub := zeroPriv.VerifyingKey()
+		assert.Nil(t, pub.Bytes())
+	})
+
+	var zeroPub SlhDsaPublicKey
+	assert.NotPanics(t, func() {
+		assert.False(t, zeroPub.Verify([]byte("hello"), &SlhDsaSignature{}))
+	})
+	assert.Nil(t, zeroPub.Bytes())
+	_, err = bcs.Serialize(&zeroPub)
+	require.Error(t, err)
+
+	var zeroAuth SlhDsaAuthenticator
+	assert.NotPanics(t, func() {
+		assert.False(t, zeroAuth.Verify([]byte("hello")))
+		_, serErr := bcs.Serialize(&zeroAuth)
+		require.Error(t, serErr)
+	})
+
+	assert.NotPanics(t, func() {
+		var nilPriv *SlhDsaPrivateKey
+		require.Error(t, nilPriv.FromBytes(make([]byte, SlhDsaPrivateKeySize)))
+		var nilPub *SlhDsaPublicKey
+		require.Error(t, nilPub.FromBytes(make([]byte, SlhDsaPublicKeySize)))
+		var nilSig *SlhDsaSignature
+		require.Error(t, nilSig.FromBytes(make([]byte, SlhDsaSignatureSize)))
+		assert.Nil(t, nilSig.Bytes())
+		_, serErr := bcs.Serialize(nilSig)
+		require.Error(t, serErr)
+		ak := &AuthenticationKey{}
+		ak.FromPublicKey(nil)
+		ak.FromPublicKey(nilPub)
+		ak.FromPublicKey(&zeroPub)
+		assert.Equal(t, &AuthenticationKey{}, ak)
+	})
+
+	// MultiKey nil & malformed BCS guards.
+	assert.NotPanics(t, func() {
+		var nilMK *MultiKey
+		var nilMKSig *MultiKeySignature
+		assert.False(t, nilMK.Verify([]byte("hello"), &MultiKeySignature{}))
+		assert.False(t, (&MultiKey{SignaturesRequired: 1}).Verify([]byte("hello"), nilMKSig))
+		require.Error(t, bcs.Deserialize(&MultiKey{}, []byte{MaxMultiKeySignatures + 1}))
+		require.Error(t, bcs.Deserialize(&MultiKeySignature{}, []byte{MaxMultiKeySignatures + 1}))
+		// 0 signatures with 1 set bit in bitmap (num_bits=8, len=1, byte=0x80) must fail.
+		require.Error(t, bcs.Deserialize(&MultiKeySignature{}, []byte{0x00, 0x08, 0x00, 0x01, 0x80}))
+
+		// SingleKey / AnyPublicKey / AnySignature nil & empty-BCS guards.
+		var nilAnyPub *AnyPublicKey
+		var nilAnySig *AnySignature
+		var nilSingleAuth *SingleKeyAuthenticator
+		assert.False(t, nilAnyPub.Verify([]byte("hello"), &AnySignature{}))
+		assert.False(t, (&AnyPublicKey{}).Verify([]byte("hello"), &AnySignature{}))
+		assert.False(t, (&AnyPublicKey{PubKey: &zeroPub}).Verify([]byte("hello"), nilAnySig))
+		assert.False(t, (&AnyPublicKey{PubKey: &zeroPub}).Verify([]byte("hello"), &AnySignature{}))
+		assert.False(t, nilSingleAuth.Verify([]byte("hello")))
+		assert.False(t, (&SingleKeyAuthenticator{}).Verify([]byte("hello")))
+		require.Error(t, bcs.Deserialize(&AnyPublicKey{}, []byte{}))
+		require.Error(t, bcs.Deserialize(&AnySignature{}, []byte{}))
+	})
+}
+
+func TestSlhDsaPrivateKey_ClearZerosSeeds(t *testing.T) {
+	t.Parallel()
+	key, err := GenerateSlhDsaPrivateKey()
+	require.NoError(t, err)
+
+	extractSlice := func(v reflect.Value, name string) []byte {
+		f := v.FieldByName(name)
+		//nolint:gosec // test inspects backing array to confirm Clear() zeros memory in place
+		return reflect.NewAt(f.Type(), unsafe.Pointer(f.UnsafeAddr())).Elem().Bytes()
+	}
+	innerVal := reflect.ValueOf(&key.Inner).Elem()
+	skSeed := extractSlice(innerVal, "seed")
+	prfKey := extractSlice(innerVal, "prfKey")
+	require.Len(t, skSeed, 16)
+	require.Len(t, prfKey, 16)
+
+	key.Clear()
+
+	zeros := make([]byte, 16)
+	assert.Equal(t, zeros, skSeed)
+	assert.Equal(t, zeros, prfKey)
+	assert.Nil(t, key.Bytes())
+	_, err = key.SignMessage([]byte("after clear"))
+	require.Error(t, err)
+}
+
+func TestSlhDsaCrossSDKVectors(t *testing.T) {
+	t.Parallel()
+	raw, err := os.ReadFile("testdata/slh_dsa_sha2_128s_vectors.json")
+	require.NoError(t, err)
+
+	var fixture struct {
+		Scheme              string `json:"scheme"`
+		AnyPublicKeyVariant uint32 `json:"any_public_key_variant"`
+		AnySignatureVariant uint32 `json:"any_signature_variant"`
+		SingleKeyScheme     uint8  `json:"single_key_scheme"`
+		SeedVector          struct {
+			SeedHex            string `json:"seed_hex"`
+			AIP80PrivateKey    string `json:"aip80_private_key"`
+			PublicKeyHex       string `json:"public_key_hex"`
+			BCSAnyPublicKeyHex string `json:"bcs_any_public_key_hex"`
+			AuthKeyHex         string `json:"auth_key_hex"`
+			Address            string `json:"address"`
+		} `json:"seed_vector"`
+		MnemonicVector struct {
+			Mnemonic           string `json:"mnemonic"`
+			Path               string `json:"path"`
+			SeedHex            string `json:"seed_hex"`
+			PublicKeyHex       string `json:"public_key_hex"`
+			BCSAnyPublicKeyHex string `json:"bcs_any_public_key_hex"`
+			AuthKeyHex         string `json:"auth_key_hex"`
+			Address            string `json:"address"`
+		} `json:"mnemonic_vector"`
+		SignatureVector struct {
+			SeedHex                      string `json:"seed_hex"`
+			PublicKeyHex                 string `json:"public_key_hex"`
+			MessageUTF8                  string `json:"message_utf8"`
+			MessageHex                   string `json:"message_hex"`
+			DeterministicSignatureHex    string `json:"deterministic_signature_hex"`
+			DeterministicSignatureSHA256 string `json:"deterministic_signature_sha256_hex"`
+		} `json:"signature_vector"`
+	}
+	require.NoError(t, json.Unmarshal(raw, &fixture))
+
+	assert.Equal(t, string(PrivateKeyVariantSlhDsa), fixture.Scheme)
+	assert.Equal(t, uint32(AnyPublicKeyVariantSlhDsaSha2_128s), fixture.AnyPublicKeyVariant)
+	assert.Equal(t, uint32(AnySignatureVariantSlhDsaSha2_128s), fixture.AnySignatureVariant)
+	assert.Equal(t, SingleKeyScheme, fixture.SingleKeyScheme)
+
+	seedBytes, err := hex.DecodeString(fixture.SeedVector.SeedHex)
+	require.NoError(t, err)
+	priv := &SlhDsaPrivateKey{}
+	require.NoError(t, priv.FromBytes(seedBytes))
+	assert.Equal(t, seedBytes, priv.Bytes())
+
+	aip80, err := priv.ToAIP80()
+	require.NoError(t, err)
+	assert.Equal(t, fixture.SeedVector.AIP80PrivateKey, aip80)
+
+	fromAIP80 := &SlhDsaPrivateKey{}
+	require.NoError(t, fromAIP80.FromHex(fixture.SeedVector.AIP80PrivateKey))
+	assert.Equal(t, seedBytes, fromAIP80.Bytes())
+
+	pub, ok := priv.VerifyingKey().(*SlhDsaPublicKey)
+	require.True(t, ok)
+	assert.Equal(t, fixture.SeedVector.PublicKeyHex, hex.EncodeToString(pub.Bytes()))
+
+	anyPubBCS, err := bcs.Serialize(pub.ToAnyPublicKey())
+	require.NoError(t, err)
+	assert.Equal(t, fixture.SeedVector.BCSAnyPublicKeyHex, hex.EncodeToString(anyPubBCS))
+
+	authKey := pub.AuthKey()
+	assert.Equal(t, fixture.SeedVector.AuthKeyHex, hex.EncodeToString(authKey.Bytes()))
+	assert.Equal(t, fixture.SeedVector.Address, authKey.ToHex())
+	assert.Equal(t, authKey, NewSlhDsaSingleSigner(priv).AuthKey())
+
+	// Mnemonic vector derived seed -> public key -> BCS(AnyPublicKey) -> auth key / address.
+	mSeedBytes, err := hex.DecodeString(fixture.MnemonicVector.SeedHex)
+	require.NoError(t, err)
+	mPriv := &SlhDsaPrivateKey{}
+	require.NoError(t, mPriv.FromBytes(mSeedBytes))
+	mPub, ok := mPriv.VerifyingKey().(*SlhDsaPublicKey)
+	require.True(t, ok)
+	assert.Equal(t, fixture.MnemonicVector.PublicKeyHex, hex.EncodeToString(mPub.Bytes()))
+	mAnyPubBCS, err := bcs.Serialize(mPub.ToAnyPublicKey())
+	require.NoError(t, err)
+	assert.Equal(t, fixture.MnemonicVector.BCSAnyPublicKeyHex, hex.EncodeToString(mAnyPubBCS))
+	mAuthKey := mPub.AuthKey()
+	assert.Equal(t, fixture.MnemonicVector.AuthKeyHex, hex.EncodeToString(mAuthKey.Bytes()))
+	assert.Equal(t, fixture.MnemonicVector.Address, mAuthKey.ToHex())
+
+	msgBytes, err := hex.DecodeString(fixture.SignatureVector.MessageHex)
+	require.NoError(t, err)
+	assert.Equal(t, []byte(fixture.SignatureVector.MessageUTF8), msgBytes)
+
+	sig, err := priv.SignMessage(msgBytes)
+	require.NoError(t, err)
+	assert.Equal(t, fixture.SignatureVector.DeterministicSignatureHex, hex.EncodeToString(sig.Bytes()))
+	sigHash := sha256.Sum256(sig.Bytes())
+	assert.Equal(t, fixture.SignatureVector.DeterministicSignatureSHA256, hex.EncodeToString(sigHash[:]))
+	assert.True(t, pub.Verify(msgBytes, sig))
 }
 
 func TestSlhDsa_ToAnyPublicKey(t *testing.T) {

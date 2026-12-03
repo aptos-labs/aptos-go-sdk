@@ -161,6 +161,108 @@ func TestMultiKeyBitmap_MarshalBCS_UnmarshalBCS(t *testing.T) {
 	assert.Equal(t, serialized, reserialized)
 }
 
+func TestMultiKey_Verify_MalformedBitmaps(t *testing.T) {
+	t.Parallel()
+	key1, err := GenerateEd25519PrivateKey()
+	require.NoError(t, err)
+	anyPub1, err := ToAnyPublicKey(key1.PubKey())
+	require.NoError(t, err)
+
+	msg := []byte("malformed bitmap test")
+	sig1I, err := NewSingleSigner(key1).SignMessage(msg)
+	require.NoError(t, err)
+	anySig1, ok := sig1I.(*AnySignature)
+	require.True(t, ok)
+
+	multiKey := &MultiKey{
+		PubKeys:            []*AnyPublicKey{anyPub1},
+		SignaturesRequired: 1,
+	}
+
+	// One key with bitmap 0x40 (bit 1 set, out of bounds) must return false, not panic.
+	outOfBoundsSig := &MultiKeySignature{
+		Signatures: []*AnySignature{anySig1},
+		Bitmap:     MultiKeyBitmap{inner: []byte{0x40}},
+	}
+	assert.NotPanics(t, func() {
+		assert.False(t, multiKey.Verify(msg, outOfBoundsSig))
+	})
+
+	// Empty bitmap plus one signature with SignaturesRequired=1 must return false.
+	emptyBitmapSig := &MultiKeySignature{
+		Signatures: []*AnySignature{anySig1},
+		Bitmap:     MultiKeyBitmap{},
+	}
+	assert.False(t, multiKey.Verify(msg, emptyBitmapSig))
+
+	// More bits set in bitmap than signatures supplied must return false, not panic.
+	key2, err := GenerateEd25519PrivateKey()
+	require.NoError(t, err)
+	anyPub2, err := ToAnyPublicKey(key2.PubKey())
+	require.NoError(t, err)
+	twoKeyMulti := &MultiKey{
+		PubKeys:            []*AnyPublicKey{anyPub1, anyPub2},
+		SignaturesRequired: 1,
+	}
+	tooManyBitsSig := &MultiKeySignature{
+		Signatures: []*AnySignature{anySig1},
+		Bitmap:     MultiKeyBitmap{inner: []byte{0xc0}},
+	}
+	assert.NotPanics(t, func() {
+		assert.False(t, twoKeyMulti.Verify(msg, tooManyBitsSig))
+	})
+
+	// More signatures than set bits in bitmap must return false.
+	tooFewBitsMulti := &MultiKey{
+		PubKeys:            []*AnyPublicKey{anyPub1, anyPub2},
+		SignaturesRequired: 2,
+	}
+	tooFewBitsSig := &MultiKeySignature{
+		Signatures: []*AnySignature{anySig1, anySig1},
+		Bitmap:     MultiKeyBitmap{inner: []byte{0x80}},
+	}
+	assert.False(t, tooFewBitsMulti.Verify(msg, tooFewBitsSig))
+
+	// Nil signature must return false, not panic.
+	var nilMultiSig *MultiKeySignature
+	assert.NotPanics(t, func() {
+		assert.False(t, multiKey.Verify(msg, nilMultiSig))
+	})
+}
+
+func TestMultiKey_UnmarshalBCS_Malformed(t *testing.T) {
+	t.Parallel()
+
+	// Bitmap longer than MaxMultiKeyBitmapBytes (4) must fail.
+	require.Error(t, bcs.Deserialize(&MultiKeyBitmap{}, []byte{0x05, 0, 0, 0, 0, 0}))
+	// Truncated bitmap (claims 2 bytes, supplies 1) must fail.
+	require.Error(t, bcs.Deserialize(&MultiKeyBitmap{}, []byte{0x02, 0x80}))
+	// Empty input for bitmap must fail.
+	require.Error(t, bcs.Deserialize(&MultiKeyBitmap{}, []byte{}))
+
+	// MultiKeySignature with signature count exceeding MaxMultiKeySignatures must fail.
+	require.Error(t, bcs.Deserialize(&MultiKeySignature{}, []byte{MaxMultiKeySignatures + 1}))
+
+	// MultiKeySignature with 0 signatures but a non-empty set bit in bitmap must fail.
+	require.Error(t, bcs.Deserialize(&MultiKeySignature{}, []byte{0x00, 0x01, 0x80}))
+
+	// MultiKeySignature with 1 signature and empty bitmap must fail.
+	key1, err := GenerateEd25519PrivateKey()
+	require.NoError(t, err)
+	sig1I, err := NewSingleSigner(key1).SignMessage([]byte("test"))
+	require.NoError(t, err)
+	anySig1, ok := sig1I.(*AnySignature)
+	require.True(t, ok)
+	ser := &bcs.Serializer{}
+	bcs.SerializeSequence([]*AnySignature{anySig1}, ser)
+	ser.WriteBytes(nil) // empty bitmap
+	require.NoError(t, ser.Error())
+	require.Error(t, bcs.Deserialize(&MultiKeySignature{}, ser.ToBytes()))
+
+	// MultiKey with public key count exceeding MaxMultiKeySignatures must fail.
+	require.Error(t, bcs.Deserialize(&MultiKey{}, []byte{MaxMultiKeySignatures + 1}))
+}
+
 func createMultiKey(t *testing.T) (
 	*SingleSigner,
 	*SingleSigner,

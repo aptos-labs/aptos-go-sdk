@@ -1,20 +1,29 @@
 package crypto
 
 import (
+	"bytes"
 	"crypto/rand"
+	"errors"
 	"fmt"
 	"io"
+	"reflect"
+	"unsafe"
 
 	"github.com/aptos-labs/aptos-go-sdk/v2/internal/bcs"
 	"github.com/aptos-labs/aptos-go-sdk/v2/internal/util"
 	"github.com/cloudflare/circl/sign/slhdsa"
 )
 
-// SLH-DSA-SHA2-128s key and signature sizes per FIPS 205.
+// SLH-DSA-SHA2-128s key and signature sizes per FIPS 205 and AIP-137.
 const (
-	SlhDsaPublicKeySize  = 32
-	SlhDsaPrivateKeySize = 64
-	SlhDsaSignatureSize  = 7856
+	SlhDsaPublicKeySize = 32
+	// SlhDsaPrivateKeySize is the 48-byte serialized private key length matching v1
+	// and the other Aptos SDKs: SK seed (16) || PRF seed (16) || PK seed (16).
+	SlhDsaPrivateKeySize = 48
+	// SlhDsaSecretKeySize is the full 64-byte FIPS 205 secret key length (seeds + PK root),
+	// accepted on import if the PK root matches the root derived from the seeds.
+	SlhDsaSecretKeySize = 64
+	SlhDsaSignatureSize = 7856
 )
 
 // SlhDsaPrivateKey is an SLH-DSA-SHA2-128s private key that can sign transactions.
@@ -49,12 +58,51 @@ func GenerateSlhDsaPrivateKey(randReader ...io.Reader) (*SlhDsaPrivateKey, error
 	return &SlhDsaPrivateKey{Inner: priv}, nil
 }
 
+func slhDsaPrivateKeyFromThreeSeeds(threeSeeds []byte) (slhdsa.PrivateKey, error) {
+	_, priv, err := slhdsa.GenerateKey(bytes.NewReader(threeSeeds), slhdsa.SHA2_128s)
+	if err != nil {
+		return slhdsa.PrivateKey{}, fmt.Errorf("failed to derive SLH-DSA key from seeds: %w", err)
+	}
+	return priv, nil
+}
+
+func (key *SlhDsaPrivateKey) isInitialized() bool {
+	if key == nil || key.Inner.ID != slhdsa.SHA2_128s {
+		return false
+	}
+	full, err := key.Inner.MarshalBinary()
+	return err == nil && len(full) == SlhDsaSecretKeySize
+}
+
+func zeroByteSliceField(v reflect.Value, name string) {
+	f := v.FieldByName(name)
+	if !f.IsValid() || f.Kind() != reflect.Slice || f.Type().Elem().Kind() != reflect.Uint8 || !f.CanAddr() {
+		return
+	}
+	//nolint:gosec // circl does not expose a Clear/Zero method on slhdsa.PrivateKey
+	s := reflect.NewAt(f.Type(), unsafe.Pointer(f.UnsafeAddr())).Elem().Bytes()
+	clear(s)
+}
+
+func zeroSlhDsaPrivateKey(k *slhdsa.PrivateKey) {
+	v := reflect.ValueOf(k).Elem()
+	zeroByteSliceField(v, "seed")
+	zeroByteSliceField(v, "prfKey")
+	if pub := v.FieldByName("publicKey"); pub.IsValid() && pub.Kind() == reflect.Struct && pub.CanAddr() {
+		zeroByteSliceField(pub, "seed")
+		zeroByteSliceField(pub, "root")
+	}
+}
+
 // SignMessage signs a message and returns the raw signature.
 //
 // Uses deterministic signing for reproducible signatures.
 //
 // Implements [MessageSigner].
 func (key *SlhDsaPrivateKey) SignMessage(msg []byte) (Signature, error) {
+	if !key.isInitialized() {
+		return nil, errors.New("SLH-DSA private key is not initialized")
+	}
 	message := slhdsa.NewMessage(msg)
 	sigBytes, err := slhdsa.SignDeterministic(&key.Inner, message, nil)
 	if err != nil {
@@ -78,38 +126,67 @@ func (key *SlhDsaPrivateKey) EmptySignature() Signature {
 //
 // Implements [MessageSigner].
 func (key *SlhDsaPrivateKey) VerifyingKey() VerifyingKey {
+	if !key.isInitialized() {
+		return &SlhDsaPublicKey{}
+	}
 	pubKey := key.Inner.PublicKey()
 	return &SlhDsaPublicKey{Inner: pubKey}
 }
 
-// Bytes returns the raw private key bytes.
+// Bytes returns the 48-byte serialized private key (SK seed || PRF seed || PK seed).
 //
 // Implements [CryptoMaterial].
 func (key *SlhDsaPrivateKey) Bytes() []byte {
-	bytes, err := key.Inner.MarshalBinary()
-	if err != nil {
+	if !key.isInitialized() {
 		return nil
 	}
-	return bytes
+	full, err := key.Inner.MarshalBinary()
+	if err != nil || len(full) < SlhDsaPrivateKeySize {
+		return nil
+	}
+	out := make([]byte, SlhDsaPrivateKeySize)
+	copy(out, full[:SlhDsaPrivateKeySize])
+	return out
 }
 
-// FromBytes loads the private key from bytes.
+// FromBytes loads the private key from its 48-byte serialized form (SK seed ||
+// PRF seed || PK seed). A 64-byte full FIPS 205 secret key is also accepted if
+// its trailing 16-byte PK root matches the root derived from the seeds.
 //
 // Implements [CryptoMaterial].
-func (key *SlhDsaPrivateKey) FromBytes(bytes []byte) error {
-	bytes, err := ParsePrivateKey(bytes, PrivateKeyVariantSlhDsa, false)
+func (key *SlhDsaPrivateKey) FromBytes(input []byte) error {
+	if key == nil {
+		return errors.New("SLH-DSA private key receiver is nil")
+	}
+	parsed, err := ParsePrivateKey(input, PrivateKeyVariantSlhDsa, false)
 	if err != nil {
 		return err
 	}
-	if len(bytes) != SlhDsaPrivateKeySize {
-		return fmt.Errorf("SLH-DSA private key must be %d bytes, got %d", SlhDsaPrivateKeySize, len(bytes))
+	switch len(parsed) {
+	case SlhDsaPrivateKeySize:
+		priv, err := slhDsaPrivateKeyFromThreeSeeds(parsed)
+		if err != nil {
+			return err
+		}
+		key.Inner = priv
+		return nil
+	case SlhDsaSecretKeySize:
+		priv, err := slhDsaPrivateKeyFromThreeSeeds(parsed[:SlhDsaPrivateKeySize])
+		if err != nil {
+			return err
+		}
+		full, err := priv.MarshalBinary()
+		if err != nil {
+			return err
+		}
+		if !bytes.Equal(full, parsed) {
+			return errors.New("invalid SLH-DSA secret key: PK root does not match the seeds")
+		}
+		key.Inner = priv
+		return nil
+	default:
+		return fmt.Errorf("SLH-DSA private key must be %d bytes (or %d for a full secret key), got %d", SlhDsaPrivateKeySize, SlhDsaSecretKeySize, len(parsed))
 	}
-
-	key.Inner = slhdsa.PrivateKey{ID: slhdsa.SHA2_128s}
-	if err := key.Inner.UnmarshalBinary(bytes); err != nil {
-		return fmt.Errorf("failed to parse SLH-DSA private key: %w", err)
-	}
-	return nil
 }
 
 // ToHex returns the hex representation with "0x" prefix.
@@ -123,21 +200,33 @@ func (key *SlhDsaPrivateKey) ToHex() string {
 //
 // Implements [CryptoMaterial].
 func (key *SlhDsaPrivateKey) FromHex(hexStr string) error {
-	bytes, err := ParsePrivateKey(hexStr, PrivateKeyVariantSlhDsa)
+	parsed, err := ParsePrivateKey(hexStr, PrivateKeyVariantSlhDsa)
 	if err != nil {
 		return err
 	}
-	return key.FromBytes(bytes)
+	return key.FromBytes(parsed)
 }
 
 // ToAIP80 formats the private key as an AIP-80 compliant string.
 func (key *SlhDsaPrivateKey) ToAIP80() (string, error) {
+	if !key.isInitialized() {
+		return "", errors.New("SLH-DSA private key is not initialized")
+	}
 	return FormatPrivateKey(key.ToHex(), PrivateKeyVariantSlhDsa)
 }
 
 // String returns a redacted representation to prevent accidental logging.
 func (key *SlhDsaPrivateKey) String() string {
 	return "<SlhDsaPrivateKey:REDACTED>"
+}
+
+// Clear zeros out the private key material from memory.
+func (key *SlhDsaPrivateKey) Clear() {
+	if key == nil {
+		return
+	}
+	zeroSlhDsaPrivateKey(&key.Inner)
+	key.Inner = slhdsa.PrivateKey{}
 }
 
 // SlhDsaPublicKey is an SLH-DSA-SHA2-128s public key for signature verification.
@@ -151,12 +240,23 @@ type SlhDsaPublicKey struct {
 	Inner slhdsa.PublicKey
 }
 
+func (key *SlhDsaPublicKey) isInitialized() bool {
+	if key == nil || key.Inner.ID != slhdsa.SHA2_128s {
+		return false
+	}
+	raw, err := key.Inner.MarshalBinary()
+	return err == nil && len(raw) == SlhDsaPublicKeySize
+}
+
 // Verify verifies a signature against a message.
 //
 // Implements [VerifyingKey].
 func (key *SlhDsaPublicKey) Verify(msg []byte, sig Signature) bool {
+	if !key.isInitialized() {
+		return false
+	}
 	slhDsaSig, ok := sig.(*SlhDsaSignature)
-	if !ok {
+	if !ok || slhDsaSig == nil {
 		return false
 	}
 	message := slhdsa.NewMessage(msg)
@@ -187,25 +287,32 @@ func (key *SlhDsaPublicKey) Scheme() uint8 {
 //
 // Implements [CryptoMaterial].
 func (key *SlhDsaPublicKey) Bytes() []byte {
-	bytes, err := key.Inner.MarshalBinary()
+	if !key.isInitialized() {
+		return nil
+	}
+	raw, err := key.Inner.MarshalBinary()
 	if err != nil {
 		return nil
 	}
-	return bytes
+	return raw
 }
 
 // FromBytes loads the public key from bytes.
 //
 // Implements [CryptoMaterial].
 func (key *SlhDsaPublicKey) FromBytes(bytes []byte) error {
+	if key == nil {
+		return errors.New("SLH-DSA public key receiver is nil")
+	}
 	if len(bytes) != SlhDsaPublicKeySize {
 		return fmt.Errorf("SLH-DSA public key must be %d bytes, got %d", SlhDsaPublicKeySize, len(bytes))
 	}
 
-	key.Inner = slhdsa.PublicKey{ID: slhdsa.SHA2_128s}
-	if err := key.Inner.UnmarshalBinary(bytes); err != nil {
+	pk := slhdsa.PublicKey{ID: slhdsa.SHA2_128s}
+	if err := pk.UnmarshalBinary(bytes); err != nil {
 		return fmt.Errorf("failed to parse SLH-DSA public key: %w", err)
 	}
+	key.Inner = pk
 	return nil
 }
 
@@ -231,6 +338,10 @@ func (key *SlhDsaPublicKey) FromHex(hexStr string) error {
 //
 // Implements [bcs.Marshaler].
 func (key *SlhDsaPublicKey) MarshalBCS(ser *bcs.Serializer) {
+	if !key.isInitialized() {
+		ser.SetError(errors.New("SLH-DSA public key is not initialized"))
+		return
+	}
 	ser.WriteBytes(key.Bytes())
 }
 
@@ -263,6 +374,9 @@ type SlhDsaSignature struct {
 //
 // Implements [CryptoMaterial].
 func (s *SlhDsaSignature) Bytes() []byte {
+	if s == nil {
+		return nil
+	}
 	return s.Inner[:]
 }
 
@@ -270,6 +384,9 @@ func (s *SlhDsaSignature) Bytes() []byte {
 //
 // Implements [CryptoMaterial].
 func (s *SlhDsaSignature) FromBytes(bytes []byte) error {
+	if s == nil {
+		return errors.New("SLH-DSA signature receiver is nil")
+	}
 	if len(bytes) != SlhDsaSignatureSize {
 		return fmt.Errorf("SLH-DSA signature must be %d bytes, got %d", SlhDsaSignatureSize, len(bytes))
 	}
@@ -299,6 +416,10 @@ func (s *SlhDsaSignature) FromHex(hexStr string) error {
 //
 // Implements [bcs.Marshaler].
 func (s *SlhDsaSignature) MarshalBCS(ser *bcs.Serializer) {
+	if s == nil {
+		ser.SetError(errors.New("SLH-DSA signature is nil"))
+		return
+	}
 	ser.WriteBytes(s.Bytes())
 }
 
@@ -343,6 +464,9 @@ func (auth *SlhDsaAuthenticator) Signature() Signature {
 //
 // Implements [AccountAuthenticatorImpl].
 func (auth *SlhDsaAuthenticator) Verify(msg []byte) bool {
+	if auth == nil || auth.PubKey == nil || auth.Sig == nil {
+		return false
+	}
 	return auth.PubKey.Verify(msg, auth.Sig)
 }
 
@@ -350,6 +474,10 @@ func (auth *SlhDsaAuthenticator) Verify(msg []byte) bool {
 //
 // Implements [bcs.Marshaler].
 func (auth *SlhDsaAuthenticator) MarshalBCS(ser *bcs.Serializer) {
+	if auth == nil || auth.PubKey == nil || auth.Sig == nil {
+		ser.SetError(errors.New("SLH-DSA authenticator is not initialized"))
+		return
+	}
 	ser.Struct(auth.PubKey)
 	ser.Struct(auth.Sig)
 }

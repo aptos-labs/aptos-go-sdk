@@ -47,6 +47,16 @@ type AuthenticationKey [AuthenticationKeyLength]byte
 
 // FromPublicKey for private / public key pairs, the [AuthenticationKey] is derived from the [PublicKey] directly
 func (ak *AuthenticationKey) FromPublicKey(publicKey PublicKey) {
+	if publicKey == nil {
+		return
+	}
+	if slh, ok := publicKey.(*SlhDsaSha2128sPublicKey); ok {
+		if !slh.isInitialized() {
+			return
+		}
+		ak.FromPublicKey(slh.ToAnyPublicKey())
+		return
+	}
 	ak.FromBytesAndScheme(publicKey.Bytes(), publicKey.Scheme())
 }
 
