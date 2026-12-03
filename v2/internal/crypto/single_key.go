@@ -259,8 +259,11 @@ func ToAnyPublicKey(key VerifyingKey) (*AnyPublicKey, error) {
 //
 // Implements [VerifyingKey].
 func (key *AnyPublicKey) Verify(msg []byte, sig Signature) bool {
+	if key == nil || key.PubKey == nil {
+		return false
+	}
 	anySig, ok := sig.(*AnySignature)
-	if !ok {
+	if !ok || anySig == nil || anySig.Signature == nil {
 		return false
 	}
 
@@ -338,6 +341,9 @@ func (key *AnyPublicKey) MarshalBCS(ser *bcs.Serializer) {
 // Implements [bcs.Unmarshaler].
 func (key *AnyPublicKey) UnmarshalBCS(des *bcs.Deserializer) {
 	key.Variant = AnyPublicKeyVariant(des.Uleb128())
+	if des.Error() != nil {
+		return
+	}
 	switch key.Variant {
 	case AnyPublicKeyVariantEd25519:
 		key.PubKey = &Ed25519PublicKey{}
@@ -426,6 +432,9 @@ func (e *AnySignature) MarshalBCS(ser *bcs.Serializer) {
 // Implements [bcs.Unmarshaler].
 func (e *AnySignature) UnmarshalBCS(des *bcs.Deserializer) {
 	e.Variant = AnySignatureVariant(des.Uleb128())
+	if des.Error() != nil {
+		return
+	}
 	switch e.Variant {
 	case AnySignatureVariantEd25519:
 		e.Signature = &Ed25519Signature{}
@@ -472,6 +481,9 @@ func (ea *SingleKeyAuthenticator) Signature() Signature {
 //
 // Implements [AccountAuthenticatorImpl].
 func (ea *SingleKeyAuthenticator) Verify(msg []byte) bool {
+	if ea == nil || ea.PubKey == nil || ea.Sig == nil {
+		return false
+	}
 	return ea.PubKey.Verify(msg, ea.Sig)
 }
 

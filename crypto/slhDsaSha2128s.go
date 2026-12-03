@@ -374,10 +374,11 @@ func (key *SlhDsaSha2128sPublicKey) FromBytes(input []byte) error {
 	if len(input) != SlhDsaSha2128sPublicKeyLength {
 		return fmt.Errorf("invalid SLH-DSA-SHA2-128s public key size %d, expected %d", len(input), SlhDsaSha2128sPublicKeyLength)
 	}
-	key.Inner = slhdsa.PublicKey{ID: slhdsa.SHA2_128s}
-	if err := key.Inner.UnmarshalBinary(input); err != nil {
+	pk := slhdsa.PublicKey{ID: slhdsa.SHA2_128s}
+	if err := pk.UnmarshalBinary(input); err != nil {
 		return fmt.Errorf("failed to parse SLH-DSA-SHA2-128s public key: %w", err)
 	}
+	key.Inner = pk
 	return nil
 }
 
