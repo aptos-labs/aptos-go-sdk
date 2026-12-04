@@ -16,6 +16,9 @@
 //	// Generate a Secp256k1 account (for Ethereum compatibility)
 //	account, err := account.NewSecp256k1()
 //
+//	// Generate an SLH-DSA-SHA2-128s account (post-quantum, AIP-137)
+//	account, err := account.NewSlhDsaSha2128s()
+//
 // # Importing Accounts
 //
 // You can import accounts from existing private keys:
@@ -161,6 +164,19 @@ func NewEd25519SingleKey(rand ...io.Reader) (*Account, error) {
 	return FromSigner(signer)
 }
 
+// NewSlhDsaSha2128s creates a new account with a randomly generated
+// SLH-DSA-SHA2-128s (post-quantum, AIP-137) key using the SingleKeyScheme.
+//
+// An optional io.Reader can be provided for deterministic key generation.
+func NewSlhDsaSha2128s(rand ...io.Reader) (*Account, error) {
+	key, err := crypto.GenerateSlhDsaPrivateKey(rand...)
+	if err != nil {
+		return nil, fmt.Errorf("failed to generate SLH-DSA-SHA2-128s key: %w", err)
+	}
+	signer := crypto.NewSingleSigner(key)
+	return FromSigner(signer)
+}
+
 // FromSigner creates an account from any Signer implementation.
 // The account address is derived from the signer's authentication key.
 func FromSigner(signer crypto.Signer) (*Account, error) {
@@ -204,8 +220,19 @@ func FromSecp256k1PrivateKey(privateKeyBytes []byte) (*Account, error) {
 	return FromSigner(signer)
 }
 
+// FromSlhDsaSha2128sPrivateKey creates an account from SLH-DSA-SHA2-128s private key bytes.
+// The bytes should be 48 bytes (the three FIPS 205 seeds) or 64 bytes (full FIPS 205 secret key).
+func FromSlhDsaSha2128sPrivateKey(privateKeyBytes []byte) (*Account, error) {
+	key := &crypto.SlhDsaPrivateKey{}
+	if err := key.FromBytes(privateKeyBytes); err != nil {
+		return nil, fmt.Errorf("invalid SLH-DSA-SHA2-128s private key: %w", err)
+	}
+	signer := crypto.NewSingleSigner(key)
+	return FromSigner(signer)
+}
+
 // FromPrivateKeyHex creates an account from a hex-encoded private key.
-// The key type is automatically detected based on length.
+// The key type is automatically detected based on length or AIP-80 prefix.
 func FromPrivateKeyHex(hexKey string) (*Account, error) {
 	// Try Ed25519 first (32 bytes seed)
 	ed25519Key := &crypto.Ed25519PrivateKey{}
@@ -217,6 +244,13 @@ func FromPrivateKeyHex(hexKey string) (*Account, error) {
 	secp256k1Key := &crypto.Secp256k1PrivateKey{}
 	if err := secp256k1Key.FromHex(hexKey); err == nil {
 		signer := crypto.NewSingleSigner(secp256k1Key)
+		return FromSigner(signer)
+	}
+
+	// Try SLH-DSA-SHA2-128s (48-byte seed triple or 64-byte full secret key)
+	slhDsaKey := &crypto.SlhDsaPrivateKey{}
+	if err := slhDsaKey.FromHex(hexKey); err == nil {
+		signer := crypto.NewSingleSigner(slhDsaKey)
 		return FromSigner(signer)
 	}
 
@@ -254,7 +288,7 @@ func FromDerivationPath(mnemonic, path string, cfg ...*DerivationConfig) (*Accou
 }
 
 // FromAIP80 creates an account from an AIP-80 formatted private key string.
-// AIP-80 format: "ed25519-priv-..." or "secp256k1-priv-..."
+// AIP-80 format: "ed25519-priv-...", "secp256k1-priv-...", or "slh-dsa-sha2-128s-priv-..."
 func FromAIP80(aip80Key string) (*Account, error) {
 	// Detect key type from prefix
 	var keyType crypto.PrivateKeyVariant
@@ -263,6 +297,8 @@ func FromAIP80(aip80Key string) (*Account, error) {
 		keyType = crypto.PrivateKeyVariantEd25519
 	case len(aip80Key) > 15 && aip80Key[:15] == "secp256k1-priv-":
 		keyType = crypto.PrivateKeyVariantSecp256k1
+	case len(aip80Key) > 23 && aip80Key[:23] == "slh-dsa-sha2-128s-priv-":
+		keyType = crypto.PrivateKeyVariantSlhDsa
 	default:
 		return nil, errors.New("invalid AIP-80 key: unrecognized prefix")
 	}
@@ -286,6 +322,14 @@ func FromAIP80(aip80Key string) (*Account, error) {
 			return nil, fmt.Errorf("invalid Secp256k1 key bytes: %w", err)
 		}
 		signer := crypto.NewSingleSigner(secp256k1Key)
+		return FromSigner(signer)
+
+	case crypto.PrivateKeyVariantSlhDsa:
+		slhDsaKey := &crypto.SlhDsaPrivateKey{}
+		if err := slhDsaKey.FromBytes(keyBytes); err != nil {
+			return nil, fmt.Errorf("invalid SLH-DSA-SHA2-128s key bytes: %w", err)
+		}
+		signer := crypto.NewSingleSigner(slhDsaKey)
 		return FromSigner(signer)
 
 	default:

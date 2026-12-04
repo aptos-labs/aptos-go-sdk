@@ -431,7 +431,7 @@ func TestIntegration_Transactions(t *testing.T) {
 
 	t.Run("transactions_from_version", func(t *testing.T) {
 		info := requireNodeInfo(t, client, ctx)
-		start := retainedLedgerVersion(info, 0)
+		start := retainedRecentLedgerVersion(info, 100)
 		limit := uint64(5)
 		txns, err := client.Transactions(ctx, &start, &limit)
 		require.NoError(t, err, "failed to get transactions from version")
@@ -450,10 +450,10 @@ func TestIntegration_TransactionByVersion(t *testing.T) {
 	ctx := testContext(t)
 
 	info := requireNodeInfo(t, client, ctx)
-	version := retainedLedgerVersion(info, 0)
+	version := retainedRecentLedgerVersion(info, 100)
 
 	txn, err := client.TransactionByVersion(ctx, version)
-	require.NoError(t, err, "failed to get transaction at oldest retained version %d", version)
+	require.NoError(t, err, "failed to get transaction at version %d", version)
 
 	assert.Equal(t, version, txn.Version)
 	assert.NotEmpty(t, txn.Hash)
@@ -471,7 +471,7 @@ func TestIntegration_TransactionByHash(t *testing.T) {
 	ctx := testContext(t)
 
 	info := requireNodeInfo(t, client, ctx)
-	version := retainedLedgerVersion(info, 0)
+	version := retainedRecentLedgerVersion(info, 100)
 
 	// First get a transaction by version to get its hash
 	txn, err := client.TransactionByVersion(ctx, version)
@@ -494,7 +494,7 @@ func TestIntegration_TransactionsIterator(t *testing.T) {
 	ctx := testContext(t)
 
 	info := requireNodeInfo(t, client, ctx)
-	start := retainedLedgerVersion(info, 0)
+	start := retainedRecentLedgerVersion(info, 100)
 	var count int
 	var lastVersion uint64
 
