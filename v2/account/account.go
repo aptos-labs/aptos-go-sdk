@@ -188,6 +188,13 @@ func NewSlhDsaSha2128s(rand ...io.Reader) (*Account, error) {
 // (SingleSigner, Ed25519PrivateKey), if its public key is nil or uninitialized
 // (for example, a zero-value private key), instead of deriving an address that
 // no private key controls.
+//
+// Trust model: for the SDK's own signers (SingleSigner, Ed25519PrivateKey) the
+// authentication key is re-derived from the public key and nil / uninitialized
+// keys are rejected. Any other (custom) Signer implementation is trusted to
+// return its own correct authentication key: only a nil AuthKey() is rejected,
+// and the value is not checked against PubKey(). This keeps HSM / remote
+// signers and test stubs that only implement AuthKey() working.
 func FromSigner(signer crypto.Signer) (*Account, error) {
 	if signer == nil {
 		return nil, errors.New("signer is nil")

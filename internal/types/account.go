@@ -21,6 +21,13 @@ type Account struct {
 }
 
 // NewAccountFromSigner creates an account from a [crypto.Signer] with an optional [crypto.AuthenticationKey]
+//
+// Trust model: for the SDK's own signers (SingleSigner, Ed25519PrivateKey) the
+// authentication key is re-derived from the public key and nil / uninitialized
+// keys are rejected. Any other (custom) Signer implementation is trusted to
+// return its own correct authentication key: only a nil AuthKey() is rejected,
+// and the value is not checked against PubKey(). This keeps HSM / remote
+// signers and test stubs that only implement AuthKey() working.
 func NewAccountFromSigner(signer crypto.Signer, address ...AccountAddress) (*Account, error) {
 	out := &Account{}
 	switch len(address) {
