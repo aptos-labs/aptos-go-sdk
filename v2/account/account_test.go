@@ -912,3 +912,36 @@ func TestFromSignerRejectsUninitializedKeys(t *testing.T) {
 		t.Error("FromSigner accepted a nil signer")
 	}
 }
+
+// customAuthKeySigner is a custom crypto.Signer (not one of the SDK's own
+// signers) that reports a fixed authentication key.
+type customAuthKeySigner struct {
+	crypto.Signer
+	authKey *crypto.AuthenticationKey
+}
+
+func (c *customAuthKeySigner) AuthKey() *crypto.AuthenticationKey { return c.authKey }
+
+func TestFromSignerCustomSigner(t *testing.T) {
+	t.Parallel()
+	key, err := crypto.GenerateEd25519PrivateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Custom signers are trusted to report their own authentication key.
+	authKey := &crypto.AuthenticationKey{}
+	authKey[31] = 0x42
+	acc, err := FromSigner(&customAuthKeySigner{Signer: key, authKey: authKey})
+	if err != nil {
+		t.Fatalf("FromSigner(custom) error = %v", err)
+	}
+	if !bytes.Equal(acc.Address().Bytes(), authKey[:]) {
+		t.Errorf("address = %x, want %x", acc.Address().Bytes(), authKey[:])
+	}
+
+	// ... but a nil authentication key is rejected.
+	if _, err := FromSigner(&customAuthKeySigner{Signer: key}); err == nil || !strings.Contains(err.Error(), "authentication key is nil") {
+		t.Errorf("FromSigner(nil auth key) error = %v, want authentication key is nil", err)
+	}
+}

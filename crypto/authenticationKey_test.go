@@ -1,8 +1,10 @@
 package crypto
 
 import (
+	"errors"
 	"testing"
 
+	"github.com/aptos-labs/aptos-go-sdk/bcs"
 	"github.com/aptos-labs/aptos-go-sdk/internal/util"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -39,4 +41,30 @@ func TestAuthenticationKey_CryptoMaterialError(t *testing.T) {
 
 	err = authKey.FromHex("abcde")
 	require.Error(t, err) // Not a string
+}
+
+// unserializableVerifyingKey has key bytes but fails BCS serialization.
+type unserializableVerifyingKey struct {
+	Ed25519PublicKey
+}
+
+func (*unserializableVerifyingKey) MarshalBCS(ser *bcs.Serializer) {
+	ser.SetError(errors.New("cannot serialize"))
+}
+
+func TestDeriveAuthenticationKeyRejectsUninitializedAndUnserializableKeys(t *testing.T) {
+	t.Parallel()
+
+	// A zero-value Ed25519 public key has no bytes and must not yield an auth key.
+	_, err := DeriveAuthenticationKey(&Ed25519PublicKey{})
+	require.ErrorContains(t, err, "*crypto.Ed25519PublicKey is not initialized")
+
+	// Serialization errors of an AnyPublicKey are surfaced rather than ignored.
+	edKey, err := GenerateEd25519PrivateKey()
+	require.NoError(t, err)
+	edPub, ok := edKey.PubKey().(*Ed25519PublicKey)
+	require.True(t, ok)
+	bad := &unserializableVerifyingKey{Ed25519PublicKey: *edPub}
+	_, err = DeriveAuthenticationKey(&AnyPublicKey{Variant: AnyPublicKeyVariantEd25519, PubKey: bad})
+	require.ErrorContains(t, err, "cannot serialize")
 }

@@ -80,3 +80,32 @@ func TestMultiKeySigner(t *testing.T) {
 	_, err = NewMultiKeySigner(&MultiKey{PubKeys: []*AnyPublicKey{edAny, secpAny}, SignaturesRequired: 2}, map[uint8]MessageSigner{0: edKey})
 	require.Error(t, err)
 }
+
+func TestMultiKeySignerErrorPaths(t *testing.T) {
+	t.Parallel()
+
+	edKey, err := GenerateEd25519PrivateKey()
+	require.NoError(t, err)
+	slhKey, err := GenerateSlhDsaPrivateKey()
+	require.NoError(t, err)
+	edAny, err := ToAnyPublicKey(edKey.PubKey())
+	require.NoError(t, err)
+	slhAny, err := ToAnyPublicKey(slhKey.VerifyingKey())
+	require.NoError(t, err)
+
+	// A MultiKey with no public keys is rejected.
+	_, err = NewMultiKeySigner(&MultiKey{SignaturesRequired: 1}, map[uint8]MessageSigner{0: edKey})
+	require.ErrorContains(t, err, "number of public keys")
+
+	// A held key that can no longer sign (here: an SLH-DSA key cleared after the
+	// signer was built) fails the whole multi-key signature instead of producing
+	// a partial one.
+	multiKey := &MultiKey{PubKeys: []*AnyPublicKey{edAny, slhAny}, SignaturesRequired: 2}
+	signer, err := NewMultiKeySigner(multiKey, map[uint8]MessageSigner{0: edKey, 1: slhKey})
+	require.NoError(t, err)
+	slhKey.Clear()
+	_, err = signer.SignMessage([]byte("msg"))
+	require.ErrorContains(t, err, "key 1 failed to sign")
+	_, err = signer.Sign([]byte("msg"))
+	require.ErrorContains(t, err, "not initialized")
+}

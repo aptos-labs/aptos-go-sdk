@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"reflect"
@@ -3020,6 +3021,9 @@ func TestPrivateKeyFormattingRedactsAllVerbs(t *testing.T) {
 	}
 	assert.Equal(t, ed.String(), fmt.Sprintf("%#v", ed))
 	assert.Equal(t, slh.String(), fmt.Sprintf("%#v", slh))
+	// GoString is redacted when called directly too (fmt routes %#v through Format).
+	assert.Equal(t, ed.String(), ed.GoString())
+	assert.Equal(t, slh.String(), slh.GoString())
 }
 
 // TestSlhDsaPrivateKey_ConcurrentClearAndSign must pass under `go test -race`:
@@ -3179,4 +3183,72 @@ func TestSlhDsa_MalformedBCSRejected(t *testing.T) {
 		(&SlhDsaPublicKey{}).UnmarshalBCS(des)
 		require.Error(t, des.Error(), "public key length %d", n)
 	}
+}
+
+// unserializableVerifyingKey has key bytes but fails BCS serialization.
+type unserializableVerifyingKey struct {
+	Ed25519PublicKey
+}
+
+func (*unserializableVerifyingKey) MarshalBCS(ser *bcs.Serializer) {
+	ser.SetError(errors.New("cannot serialize"))
+}
+
+func TestDeriveAuthenticationKeyRejectsUninitializedAndUnserializableKeys(t *testing.T) {
+	t.Parallel()
+
+	// A zero-value Ed25519 public key has no bytes and must not yield an auth key.
+	_, err := DeriveAuthenticationKey(&Ed25519PublicKey{})
+	require.ErrorContains(t, err, "*crypto.Ed25519PublicKey is not initialized")
+
+	// Serialization errors of an AnyPublicKey are surfaced rather than ignored.
+	edKey, err := GenerateEd25519PrivateKey()
+	require.NoError(t, err)
+	edPub, ok := edKey.PubKey().(*Ed25519PublicKey)
+	require.True(t, ok)
+	bad := &unserializableVerifyingKey{Ed25519PublicKey: *edPub}
+	_, err = DeriveAuthenticationKey(&AnyPublicKey{Variant: AnyPublicKeyVariantEd25519, PubKey: bad})
+	require.ErrorContains(t, err, "cannot serialize")
+}
+
+func TestAccountAuthenticatorBytesInPackage(t *testing.T) {
+	t.Parallel()
+
+	var nilAuth *AccountAuthenticator
+	_, err := nilAuth.Bytes()
+	require.ErrorContains(t, err, "nil account authenticator")
+
+	// An authenticator without an inner authenticator cannot be serialized.
+	_, err = (&AccountAuthenticator{Variant: AccountAuthenticatorEd25519}).Bytes()
+	require.ErrorContains(t, err, "nil inner authenticator")
+	_, err = bcs.Serialize(&AccountAuthenticator{})
+	require.Error(t, err)
+
+	key, err := GenerateEd25519PrivateKey()
+	require.NoError(t, err)
+	msg := []byte("bytes round trip")
+	auth, err := key.Sign(msg)
+	require.NoError(t, err)
+	data, err := auth.Bytes()
+	require.NoError(t, err)
+	expected, err := bcs.Serialize(auth)
+	require.NoError(t, err)
+	assert.Equal(t, expected, data)
+
+	decoded := &AccountAuthenticator{}
+	require.NoError(t, bcs.Deserialize(decoded, data))
+	assert.True(t, decoded.Verify(msg))
+}
+
+func TestSlhDsaNilPrivateKey(t *testing.T) {
+	t.Parallel()
+	var key *SlhDsaPrivateKey
+	_, err := key.SignMessage([]byte("msg"))
+	require.ErrorContains(t, err, "not initialized")
+	assert.Nil(t, key.Bytes())
+	vk, ok := key.VerifyingKey().(*SlhDsaPublicKey)
+	require.True(t, ok)
+	assert.Empty(t, vk.Bytes())
+	_, err = DeriveAuthenticationKey(vk)
+	require.Error(t, err)
 }

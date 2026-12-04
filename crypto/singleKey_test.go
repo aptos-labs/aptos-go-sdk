@@ -130,3 +130,65 @@ func TestSingleSignerVariantForCustomAndUnknownSigners(t *testing.T) {
 	assert.Equal(t, &AuthenticationKey{}, unknown.AuthKey())
 	assert.Panics(t, func() { unknown.SignatureVariant() })
 }
+
+// wrappedMessageSigner is a custom MessageSigner (not one of the SDK's concrete key
+// types) that forwards to inner, optionally failing to sign.
+type wrappedMessageSigner struct {
+	inner   MessageSigner
+	signErr error
+}
+
+func (w *wrappedMessageSigner) SignMessage(msg []byte) (Signature, error) {
+	if w.signErr != nil {
+		return nil, w.signErr
+	}
+	return w.inner.SignMessage(msg)
+}
+func (w *wrappedMessageSigner) EmptySignature() Signature  { return w.inner.EmptySignature() }
+func (w *wrappedMessageSigner) VerifyingKey() VerifyingKey { return w.inner.VerifyingKey() }
+
+func TestSingleSignerVariantForCustomSecp256k1AndSlhDsaSigners(t *testing.T) {
+	t.Parallel()
+	secpKey, err := GenerateSecp256k1Key()
+	require.NoError(t, err)
+	slhKey := testSlhDsaPrivateKey(t)
+
+	tests := []struct {
+		name       string
+		inner      MessageSigner
+		sigVariant AnySignatureVariant
+		pubVariant AnyPublicKeyVariant
+	}{
+		{"secp256k1", secpKey, AnySignatureVariantSecp256k1, AnyPublicKeyVariantSecp256k1},
+		{"slh-dsa", slhKey, AnySignatureVariantSlhDsaSha2128s, AnyPublicKeyVariantSlhDsaSha2128s},
+	}
+	for _, tt := range tests {
+		custom := NewSingleSigner(&wrappedMessageSigner{inner: tt.inner})
+		assert.Equal(t, tt.sigVariant, custom.SignatureVariant(), tt.name)
+		pub, ok := custom.PubKey().(*AnyPublicKey)
+		require.True(t, ok, tt.name)
+		assert.Equal(t, tt.pubVariant, pub.Variant, tt.name)
+		// The custom wrapper derives the same account as the wrapped key.
+		assert.Equal(t, NewSingleSigner(tt.inner).AuthKey(), custom.AuthKey(), tt.name)
+	}
+
+	// A custom secp256k1 signer produces a verifiable SingleKey authenticator.
+	custom := NewSingleSigner(&wrappedMessageSigner{inner: secpKey})
+	auth, err := custom.Sign([]byte("hello"))
+	require.NoError(t, err)
+	assert.True(t, auth.Verify([]byte("hello")))
+}
+
+func TestSingleSignerWithoutInnerSigner(t *testing.T) {
+	t.Parallel()
+	for name, signer := range map[string]*SingleSigner{
+		"nil inner":    NewSingleSigner(nil),
+		"nil receiver": nil,
+	} {
+		_, err := signer.SignMessage([]byte("hello"))
+		require.ErrorContains(t, err, "no inner signer", name)
+		_, err = signer.publicKeyVariant()
+		require.ErrorContains(t, err, "no inner signer", name)
+	}
+	assert.Nil(t, NewSingleSigner(nil).PubKey())
+}

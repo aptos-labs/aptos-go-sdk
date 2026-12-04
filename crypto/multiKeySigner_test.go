@@ -1,6 +1,7 @@
 package crypto
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -67,4 +68,33 @@ func TestMultiKeySigner(t *testing.T) {
 	require.Error(t, err)
 	_, err = NewMultiKeySigner(&MultiKey{PubKeys: []*AnyPublicKey{edAny, secpAny}, SignaturesRequired: 2}, map[uint8]MessageSigner{0: edKey})
 	require.Error(t, err)
+}
+
+func TestMultiKeySignerErrorPaths(t *testing.T) {
+	t.Parallel()
+
+	edKey, err := GenerateEd25519PrivateKey()
+	require.NoError(t, err)
+	edAny, err := ToAnyPublicKey(edKey.PubKey())
+	require.NoError(t, err)
+
+	// A MultiKey with no public keys is rejected.
+	_, err = NewMultiKeySigner(&MultiKey{SignaturesRequired: 1}, map[uint8]MessageSigner{0: edKey})
+	require.ErrorContains(t, err, "number of public keys")
+
+	// A signer whose key type cannot be expressed as an AnyPublicKey is rejected.
+	multiKey := &MultiKey{PubKeys: []*AnyPublicKey{edAny}, SignaturesRequired: 1}
+	_, err = NewMultiKeySigner(multiKey, map[uint8]MessageSigner{0: unknownSigner{}})
+	require.ErrorContains(t, err, "unsupported signer type")
+
+	// A held key that fails to sign fails the whole multi-key signature.
+	signErr := errors.New("hardware key unavailable")
+	failing := &wrappedMessageSigner{inner: edKey, signErr: signErr}
+	signer, err := NewMultiKeySigner(multiKey, map[uint8]MessageSigner{0: failing})
+	require.NoError(t, err)
+	_, err = signer.SignMessage([]byte("msg"))
+	require.ErrorIs(t, err, signErr)
+	require.ErrorContains(t, err, "key 0 failed to sign")
+	_, err = signer.Sign([]byte("msg"))
+	require.ErrorIs(t, err, signErr)
 }

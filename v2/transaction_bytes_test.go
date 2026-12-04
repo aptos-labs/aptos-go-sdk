@@ -278,6 +278,12 @@ func TestTransactionBytes_NilAndIncomplete(t *testing.T) {
 	var nilAuth *aptos.AccountAuthenticator
 	_, err = nilAuth.Bytes()
 	require.Error(t, err)
+	var nilMultiAgent *aptos.MultiAgentTransaction
+	_, err = nilMultiAgent.Bytes()
+	require.ErrorContains(t, err, "nil multi-agent transaction")
+	var nilFeePayer *aptos.FeePayerTransaction
+	_, err = nilFeePayer.Bytes()
+	require.ErrorContains(t, err, "nil fee payer transaction")
 
 	_, err = (&aptos.SignedTransaction{}).Bytes()
 	require.Error(t, err)

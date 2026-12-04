@@ -334,3 +334,29 @@ func TestNewAccountFromSignerRejectsUninitializedKeys(t *testing.T) {
 	_, err = NewAccountFromSigner(crypto.NewSingleSigner(&crypto.SlhDsaSha2128sPrivateKey{}), AccountOne)
 	require.NoError(t, err)
 }
+
+// customAuthKeySigner is a custom crypto.Signer (not one of the SDK's own signers)
+// that reports a fixed authentication key.
+type customAuthKeySigner struct {
+	crypto.Signer
+	authKey *crypto.AuthenticationKey
+}
+
+func (c *customAuthKeySigner) AuthKey() *crypto.AuthenticationKey { return c.authKey }
+
+func TestNewAccountFromCustomSigner(t *testing.T) {
+	t.Parallel()
+	key, err := crypto.GenerateEd25519PrivateKey()
+	require.NoError(t, err)
+
+	// Custom signers are trusted to report their own authentication key.
+	authKey := &crypto.AuthenticationKey{}
+	authKey[31] = 0x42
+	account, err := NewAccountFromSigner(&customAuthKeySigner{Signer: key, authKey: authKey})
+	require.NoError(t, err)
+	assert.Equal(t, AccountAddress(*authKey), account.Address)
+
+	// ... but a nil authentication key is rejected.
+	_, err = NewAccountFromSigner(&customAuthKeySigner{Signer: key})
+	require.ErrorContains(t, err, "authentication key is nil")
+}

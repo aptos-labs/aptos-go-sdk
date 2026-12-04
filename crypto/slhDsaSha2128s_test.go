@@ -706,4 +706,7 @@ func TestPrivateKeyFormattingRedactsAllVerbs(t *testing.T) {
 	}
 	assert.Equal(t, ed.String(), fmt.Sprintf("%#v", ed))
 	assert.Equal(t, slh.String(), fmt.Sprintf("%#v", slh))
+	// GoString is redacted when called directly too (fmt routes %#v through Format).
+	assert.Equal(t, ed.String(), ed.GoString())
+	assert.Equal(t, slh.String(), slh.GoString())
 }
