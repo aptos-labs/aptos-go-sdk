@@ -45,6 +45,12 @@ const (
 // Its serialized form ([SlhDsaSha2128sPrivateKey.Bytes]) is the 48-byte
 // SK seed || PRF seed || PK seed triple used by the TypeScript SDK.
 //
+// Performance and availability: SLH-DSA-SHA2-128s signing is slow (roughly
+// hundreds of milliseconds to a few seconds per signature, depending on the
+// hardware) and signatures are 7,856 bytes, so avoid it on latency-sensitive
+// paths. On-chain use is gated by the SLH_DSA_SHA2_128S_SIGNATURE feature flag
+// (107); transactions are rejected on networks where it is not enabled.
+//
 // Implements:
 //   - [MessageSigner]
 //   - [CryptoMaterial]
@@ -100,6 +106,7 @@ func (key *SlhDsaSha2128sPrivateKey) isInitialized() bool {
 		return false
 	}
 	full, err := key.Inner.MarshalBinary()
+	defer clear(full) // full contains the secret seeds; wipe the transient copy
 	return err == nil && len(full) == SlhDsaSha2128sSecretKeyLength
 }
 
@@ -127,7 +134,8 @@ func zeroSlhDsaPrivateKey(k *slhdsa.PrivateKey) {
 
 // SignMessage signs a message and returns the raw [SlhDsaSha2128sSignature].
 // Signing is deterministic (FIPS 205 deterministic variant), so the same key
-// and message always produce the same signature.
+// and message always produce the same signature. Signing is slow (roughly
+// hundreds of milliseconds to seconds); see [SlhDsaSha2128sPrivateKey].
 //
 // Implements:
 //   - [MessageSigner]
@@ -183,6 +191,7 @@ func (key *SlhDsaSha2128sPrivateKey) Bytes() []byte {
 		return nil
 	}
 	full, err := key.Inner.MarshalBinary()
+	defer clear(full) // wipe the transient 64-byte secret key copy
 	if err != nil || len(full) < SlhDsaSha2128sPrivateKeyLength {
 		return nil
 	}
@@ -219,6 +228,7 @@ func (key *SlhDsaSha2128sPrivateKey) FromBytes(input []byte) error {
 			return err
 		}
 		full, err := priv.MarshalBinary()
+		defer clear(full) // wipe the transient 64-byte secret key copy
 		if err != nil {
 			return err
 		}
@@ -237,7 +247,9 @@ func (key *SlhDsaSha2128sPrivateKey) FromBytes(input []byte) error {
 // Implements:
 //   - [CryptoMaterial]
 func (key *SlhDsaSha2128sPrivateKey) ToHex() string {
-	return util.BytesToHex(key.Bytes())
+	raw := key.Bytes()
+	defer clear(raw)
+	return util.BytesToHex(raw)
 }
 
 // FromHex sets the private key from a hex string, with or without a leading 0x,
@@ -247,6 +259,7 @@ func (key *SlhDsaSha2128sPrivateKey) ToHex() string {
 //   - [CryptoMaterial]
 func (key *SlhDsaSha2128sPrivateKey) FromHex(hexStr string) error {
 	parsed, err := ParsePrivateKey(hexStr, PrivateKeyVariantSlhDsaSha2128s)
+	defer clear(parsed) // parsed is a fresh buffer holding the secret seeds
 	if err != nil {
 		return err
 	}
@@ -264,6 +277,18 @@ func (key *SlhDsaSha2128sPrivateKey) ToAIP80() (string, error) {
 // String returns a redacted string representation of the private key
 func (key *SlhDsaSha2128sPrivateKey) String() string {
 	return "<redacted SlhDsaSha2128sPrivateKey>"
+}
+
+// GoString returns the same redacted representation as String, so that %#v
+// does not print the private key material.
+func (key *SlhDsaSha2128sPrivateKey) GoString() string {
+	return key.String()
+}
+
+// Format implements [fmt.Formatter] so that every formatting verb (%v, %+v,
+// %#v, %s, %x, ...) prints the redacted representation.
+func (key *SlhDsaSha2128sPrivateKey) Format(f fmt.State, _ rune) {
+	_, _ = io.WriteString(f, key.String())
 }
 
 // Clear zeros out the private key material from memory.
@@ -419,7 +444,7 @@ func (key *SlhDsaSha2128sPublicKey) MarshalBCS(ser *bcs.Serializer) {
 // Implements:
 //   - [bcs.Unmarshaler]
 func (key *SlhDsaSha2128sPublicKey) UnmarshalBCS(des *bcs.Deserializer) {
-	kb := des.ReadBytes()
+	kb := des.ReadBoundedBytes(SlhDsaSha2128sPublicKeyLength, SlhDsaSha2128sPublicKeyLength)
 	if des.Error() != nil {
 		return
 	}
@@ -515,7 +540,7 @@ func (s *SlhDsaSha2128sSignature) MarshalBCS(ser *bcs.Serializer) {
 // Implements:
 //   - [bcs.Unmarshaler]
 func (s *SlhDsaSha2128sSignature) UnmarshalBCS(des *bcs.Deserializer) {
-	b := des.ReadBytes()
+	b := des.ReadBoundedBytes(SlhDsaSha2128sSignatureLength, SlhDsaSha2128sSignatureLength)
 	if des.Error() != nil {
 		return
 	}

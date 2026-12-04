@@ -274,11 +274,14 @@ func unmarshalSlice(des *Deserializer, v reflect.Value) error {
 		return err
 	}
 
-	slice := reflect.MakeSlice(v.Type(), lengthInt, lengthInt)
+	slice := reflect.MakeSlice(v.Type(), 0, boundedCapacity(lengthInt, des.Remaining()))
+	elemType := v.Type().Elem()
 	for i := 0; i < lengthInt; i++ {
-		if err := unmarshalValue(des, slice.Index(i)); err != nil {
+		elem := reflect.New(elemType).Elem()
+		if err := unmarshalValue(des, elem); err != nil {
 			return err
 		}
+		slice = reflect.Append(slice, elem)
 	}
 	v.Set(slice)
 	return nil

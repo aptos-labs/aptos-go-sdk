@@ -158,6 +158,12 @@ type (
 
 	// MultiKeyAuthenticator combines a MultiKey and signature.
 	MultiKeyAuthenticator = crypto.MultiKeyAuthenticator
+
+	// MultiKeySigner signs for a MultiKey account with the private keys it holds.
+	MultiKeySigner = crypto.MultiKeySigner
+
+	// IndexedAnySignature is an AnySignature tagged with its key index in a MultiKey.
+	IndexedAnySignature = crypto.IndexedAnySignature
 )
 
 // Authenticator type constants.
@@ -231,6 +237,10 @@ var GenerateSlhDsaSha2128sPrivateKey = crypto.GenerateSlhDsaPrivateKey
 // NewSlhDsaSingleSigner wraps an SLH-DSA-SHA2-128s private key in a SingleSigner.
 var NewSlhDsaSingleSigner = crypto.NewSlhDsaSingleSigner
 
+// DeriveAuthenticationKey derives the AuthenticationKey for a PublicKey, returning
+// an error for nil or uninitialized keys instead of a meaningless key.
+var DeriveAuthenticationKey = crypto.DeriveAuthenticationKey
+
 // ValidateMnemonic reports whether the mnemonic is a valid BIP-39 phrase.
 var ValidateMnemonic = crypto.ValidateMnemonic
 
@@ -244,6 +254,17 @@ var Ed25519PrivateKeyFromDerivationPath = crypto.Ed25519PrivateKeyFromDerivation
 // NewSingleSigner wraps a MessageSigner for transaction signing.
 // Use this for Secp256k1 keys or when you want to use SingleKeyScheme.
 var NewSingleSigner = crypto.NewSingleSigner
+
+// NewMultiKeySigner creates a MultiKeySigner for a MultiKey from private keys keyed
+// by their index in the MultiKey.
+var NewMultiKeySigner = crypto.NewMultiKeySigner
+
+// NewMultiKeySignature assembles a MultiKeySignature from indexed signatures.
+var NewMultiKeySignature = crypto.NewMultiKeySignature
+
+// ToAnyPublicKey wraps a public key (Ed25519, Secp256k1, Secp256r1,
+// SLH-DSA-SHA2-128s) in an AnyPublicKey, e.g. to build a MultiKey.
+var ToAnyPublicKey = crypto.ToAnyPublicKey
 
 // NoAccountAuthenticator creates an authenticator for simulation.
 var NoAccountAuthenticator = crypto.NoAccountAuthenticator

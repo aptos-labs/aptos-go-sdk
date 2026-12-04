@@ -61,8 +61,21 @@ func (ea *AccountAuthenticator) Verify(data []byte) bool {
 //
 // Implements [bcs.Marshaler].
 func (ea *AccountAuthenticator) MarshalBCS(ser *bcs.Serializer) {
+	if ea.Auth == nil {
+		ser.SetError(errors.New("nil inner authenticator"))
+		return
+	}
 	ser.Uleb128(uint32(ea.Variant))
 	ea.Auth.MarshalBCS(ser)
+}
+
+// Bytes returns the BCS encoding of the authenticator. Parse it back with
+// aptos.AccountAuthenticatorFromBytes.
+func (ea *AccountAuthenticator) Bytes() ([]byte, error) {
+	if ea == nil {
+		return nil, errors.New("nil account authenticator")
+	}
+	return bcs.Serialize(ea)
 }
 
 // UnmarshalBCS deserializes the authenticator from BCS.

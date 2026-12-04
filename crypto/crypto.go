@@ -14,6 +14,12 @@ type Signer interface {
 	SimulationAuthenticator() *AccountAuthenticator
 
 	// AuthKey gives the [AuthenticationKey] associated with the [Signer]
+	//
+	// The SDK uses this value as-is to derive the account address of custom
+	// Signer implementations (NewAccountFromSigner); it is NOT cross-checked
+	// against PubKey(). Implementations must return the authentication key
+	// derived from their own public key, otherwise transactions are sent from an
+	// address the key cannot sign for.
 	AuthKey() *AuthenticationKey
 
 	// PubKey Retrieve the [PublicKey] for [Signature] verification

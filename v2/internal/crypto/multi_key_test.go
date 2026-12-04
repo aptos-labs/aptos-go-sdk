@@ -386,3 +386,31 @@ func TestMultiKeySignature_Verify_WithRealSig(t *testing.T) {
 	assert.True(t, mk.Verify(msg, mkSig))
 	assert.False(t, mk.Verify([]byte("wrong"), mkSig))
 }
+
+// The bitmap is an aptos_bitvec::BitVec on chain, which BCS-encodes as a plain
+// Vec<u8>; it previously carried an extra u16 bit count the chain cannot parse.
+func TestMultiKeyBitmap_WireFormatMatchesAptosBitVec(t *testing.T) {
+	t.Parallel()
+
+	bm := NewMultiKeyBitmap(2)
+	require.NoError(t, bm.AddKey(0))
+	require.NoError(t, bm.AddKey(1))
+	data, err := bcs.Serialize(bm)
+	require.NoError(t, err)
+	assert.Equal(t, []byte{0x01, 0xc0}, data)
+
+	bm = NewMultiKeyBitmap(10)
+	require.NoError(t, bm.AddKey(9))
+	data, err = bcs.Serialize(bm)
+	require.NoError(t, err)
+	assert.Equal(t, []byte{0x02, 0x00, 0x40}, data)
+
+	var decoded MultiKeyBitmap
+	require.NoError(t, bcs.Deserialize(&decoded, []byte{0x01, 0xc0}))
+	assert.Equal(t, []uint8{0, 1}, decoded.Indices())
+	require.NoError(t, bcs.Deserialize(&decoded, []byte{0x04, 0x00, 0x00, 0x00, 0x01}))
+	assert.Equal(t, []uint8{31}, decoded.Indices())
+
+	require.Error(t, bcs.Deserialize(&MultiKeyBitmap{}, []byte{0x05, 0, 0, 0, 0, 0}))
+	require.Error(t, bcs.Deserialize(&MultiKeyBitmap{}, []byte{0x02, 0x80}))
+}

@@ -168,6 +168,10 @@ func NewEd25519SingleKey(rand ...io.Reader) (*Account, error) {
 // SLH-DSA-SHA2-128s (post-quantum, AIP-137) key using the SingleKeyScheme.
 //
 // An optional io.Reader can be provided for deterministic key generation.
+//
+// SLH-DSA-SHA2-128s signing is slow (roughly hundreds of milliseconds to seconds
+// per signature) and is only accepted on networks with on-chain feature flag 107
+// (SLH_DSA_SHA2_128S_SIGNATURE) enabled.
 func NewSlhDsaSha2128s(rand ...io.Reader) (*Account, error) {
 	key, err := crypto.GenerateSlhDsaPrivateKey(rand...)
 	if err != nil {
@@ -179,14 +183,56 @@ func NewSlhDsaSha2128s(rand ...io.Reader) (*Account, error) {
 
 // FromSigner creates an account from any Signer implementation.
 // The account address is derived from the signer's authentication key.
+//
+// Returns an error if the signer is nil or, for the SDK's own signers
+// (SingleSigner, Ed25519PrivateKey, MultiKeySigner), if its public key is nil or uninitialized
+// (for example, a zero-value private key), instead of deriving an address that
+// no private key controls.
+//
+// Trust model: for the SDK's own signers (SingleSigner, Ed25519PrivateKey,
+// MultiKeySigner) the authentication key is re-derived from the public key and
+// nil / uninitialized keys are rejected. Any other (custom) Signer implementation is trusted to
+// return its own correct authentication key: only a nil AuthKey() is rejected,
+// and the value is not checked against PubKey(). This keeps HSM / remote
+// signers and test stubs that only implement AuthKey() working.
 func FromSigner(signer crypto.Signer) (*Account, error) {
-	authKey := signer.AuthKey()
+	if signer == nil {
+		return nil, errors.New("signer is nil")
+	}
+	authKey, err := deriveSignerAuthKey(signer)
+	if err != nil {
+		return nil, err
+	}
 	var address types.AccountAddress
 	copy(address[:], authKey[:])
 	return &Account{
 		address: address,
 		signer:  signer,
 	}, nil
+}
+
+// deriveSignerAuthKey returns the signer's authentication key. For the SDK's own
+// signers it rejects nil / uninitialized keys instead of deriving a bogus address
+// that no private key controls. Custom Signer implementations are trusted to
+// return their own authentication key.
+func deriveSignerAuthKey(signer crypto.Signer) (*crypto.AuthenticationKey, error) {
+	switch signer.(type) {
+	case *crypto.SingleSigner, *crypto.Ed25519PrivateKey, *crypto.MultiKeySigner:
+		if _, err := crypto.DeriveAuthenticationKey(signer.PubKey()); err != nil {
+			return nil, fmt.Errorf("invalid signer: %w", err)
+		}
+		authKey := signer.AuthKey()
+		if authKey == nil || *authKey == (crypto.AuthenticationKey{}) {
+			return nil, errors.New("invalid signer: authentication key is empty")
+		}
+		return authKey, nil
+	default:
+		authKey := signer.AuthKey()
+		if authKey == nil {
+			return nil, errors.New("invalid signer: authentication key is nil")
+		}
+		return authKey, nil
+	}
 }
 
 // FromSignerWithAddress creates an account from a Signer with a specific address.

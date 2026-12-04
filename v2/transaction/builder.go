@@ -247,6 +247,41 @@ func (b *Builder) Build(ctx context.Context, client aptos.Client) (*aptos.RawTra
 	return client.BuildTransaction(ctx, *b.sender, b.payload, opts...)
 }
 
+// BuildOffline constructs a RawTransaction without contacting a node, e.g. for
+// offline (cold) signing or reproducible test vectors. The sequence number must
+// be set, and gas estimation or simulation must not be requested. MaxGas
+// defaults to 2,000,000 and GasPrice to 100, the same defaults as Build.
+// expirationTimestampSecs is the absolute expiration in seconds since the Unix
+// epoch; any Expiration / ExpirationTimestamp setting is ignored.
+func (b *Builder) BuildOffline(chainID uint8, expirationTimestampSecs uint64) (*aptos.RawTransaction, error) {
+	if err := b.Validate(); err != nil {
+		return nil, err
+	}
+	if b.sequenceNum == nil {
+		return nil, errors.New("sequence number is required to build offline")
+	}
+	if b.estimateGas || b.simulateBeforeSubmit {
+		return nil, errors.New("gas estimation and simulation require a client; use Build")
+	}
+	maxGas := uint64(2_000_000)
+	if b.maxGasAmount != nil {
+		maxGas = *b.maxGasAmount
+	}
+	gasPrice := uint64(100)
+	if b.gasUnitPrice != nil {
+		gasPrice = *b.gasUnitPrice
+	}
+	return &aptos.RawTransaction{
+		Sender:                     *b.sender,
+		SequenceNumber:             *b.sequenceNum,
+		Payload:                    b.payload,
+		MaxGasAmount:               maxGas,
+		GasUnitPrice:               gasPrice,
+		ExpirationTimestampSeconds: expirationTimestampSecs,
+		ChainID:                    chainID,
+	}, nil
+}
+
 // Options returns TransactionOptions derived from this builder's configuration.
 // Useful when you want to use the builder's configuration with client.BuildTransaction directly.
 func (b *Builder) Options() []aptos.TransactionOption {
@@ -340,7 +375,7 @@ func TransferAPT(from, to aptos.AccountAddress, amount uint64) *Builder {
 			aptos.ModuleID{Address: aptos.AccountOne, Name: "aptos_account"},
 			"transfer",
 			nil, // No type arguments
-			to.Bytes(), amount,
+			to, amount,
 		)
 }
 
@@ -352,6 +387,6 @@ func TransferCoins(from, to aptos.AccountAddress, coinType aptos.TypeTag, amount
 			aptos.ModuleID{Address: aptos.AccountOne, Name: "coin"},
 			"transfer",
 			[]aptos.TypeTag{coinType},
-			to.Bytes(), amount,
+			to, amount,
 		)
 }

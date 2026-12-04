@@ -241,6 +241,18 @@ func (key *Ed25519PrivateKey) String() string {
 	return "<Ed25519PrivateKey:REDACTED>"
 }
 
+// GoString returns the same redacted representation as String, so that %#v
+// does not print the private key material.
+func (key *Ed25519PrivateKey) GoString() string {
+	return key.String()
+}
+
+// Format implements [fmt.Formatter] so that every formatting verb (%v, %+v,
+// %#v, %s, %x, ...) prints the redacted representation.
+func (key *Ed25519PrivateKey) Format(f fmt.State, _ rune) {
+	_, _ = io.WriteString(f, key.String())
+}
+
 // Ed25519PublicKey is an Ed25519 public key for signature verification.
 //
 // Implements:

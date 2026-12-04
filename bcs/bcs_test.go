@@ -4,6 +4,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"math/big"
+	"runtime"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -777,4 +778,138 @@ func maxI256() *big.Int {
 // subtractOne returns n - 1
 func subtractOne(n *big.Int) *big.Int {
 	return new(big.Int).Sub(n, big.NewInt(1))
+}
+
+func Test_Uleb128RejectsNonCanonical(t *testing.T) {
+	t.Parallel()
+	invalid := map[string][]byte{
+		"trailing zero (32)":         {0xa0, 0x00},
+		"trailing zero (0)":          {0x80, 0x00},
+		"trailing zeros (1)":         {0x81, 0x80, 0x00},
+		"overlong 6 bytes":           {0x80, 0x80, 0x80, 0x80, 0x80, 0x01},
+		"5th byte has continuation":  {0xff, 0xff, 0xff, 0xff, 0x8f, 0x00},
+		"exceeds u32 max":            {0xff, 0xff, 0xff, 0xff, 0x10},
+		"all continuation, no input": {0x80, 0x80},
+	}
+	for name, input := range invalid {
+		des := NewDeserializer(input)
+		des.Uleb128()
+		require.Error(t, des.Error(), name)
+	}
+
+	valid := map[uint32][]byte{
+		0:          {0x00},
+		32:         {0x20},
+		127:        {0x7f},
+		128:        {0x80, 0x01},
+		7856:       {0xb0, 0x3d},
+		0xFFFFFFFF: {0xff, 0xff, 0xff, 0xff, 0x0f},
+	}
+	for want, input := range valid {
+		des := NewDeserializer(input)
+		got := des.Uleb128()
+		require.NoError(t, des.Error(), "input %x", input)
+		assert.Equal(t, want, got)
+		assert.Equal(t, 0, des.Remaining())
+	}
+}
+
+//nolint:paralleltest // measures process-wide allocations
+func Test_ReadBytesRejectsOversizedLengthBeforeAllocating(t *testing.T) {
+	// Length prefix 0xFFFFFFFF with no payload must fail without a 4 GB allocation.
+	input := []byte{0xff, 0xff, 0xff, 0xff, 0x0f}
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	func() {
+		des := NewDeserializer(input)
+		assert.Nil(t, des.ReadBytes())
+		assert.Error(t, des.Error())
+	}()
+	runtime.ReadMemStats(&after)
+	// Only the small error value may be allocated, never the 4 GB buffer.
+	assert.Less(t, after.TotalAlloc-before.TotalAlloc, uint64(1<<20))
+
+	des := NewDeserializer([]byte{0x03, 0x01, 0x02})
+	assert.Nil(t, des.ReadBytes())
+	require.Error(t, des.Error())
+}
+
+func Test_ReadBoundedBytes(t *testing.T) {
+	t.Parallel()
+	des := NewDeserializer([]byte{0x02, 0xaa, 0xbb})
+	assert.Equal(t, []byte{0xaa, 0xbb}, des.ReadBoundedBytes(2, 2))
+	require.NoError(t, des.Error())
+
+	des = NewDeserializer([]byte{0x02, 0xaa, 0xbb})
+	assert.Nil(t, des.ReadBoundedBytes(3, 3))
+	require.Error(t, des.Error())
+
+	des = NewDeserializer([]byte{0x02, 0xaa, 0xbb})
+	assert.Nil(t, des.ReadBoundedBytes(0, 1))
+	require.Error(t, des.Error())
+
+	des = NewDeserializer([]byte{0x04, 0xaa})
+	assert.Nil(t, des.ReadBoundedBytes(0, 10))
+	require.Error(t, des.Error())
+}
+
+// allocDuring returns the bytes allocated process-wide while f runs.
+func allocDuring(f func()) uint64 {
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	f()
+	runtime.ReadMemStats(&after)
+	return after.TotalAlloc - before.TotalAlloc
+}
+
+type seqItem struct{ v uint64 }
+
+func (s *seqItem) UnmarshalBCS(des *Deserializer) { s.v = des.U64() }
+
+//nolint:paralleltest // measures process-wide allocations
+func Test_DeserializeSequenceRejectsHugeLengthBeforeAllocating(t *testing.T) {
+	// Declared length 0xFFFFFFFF followed by a single element: the old code
+	// pre-allocated ~4 billion elements (32+ GB) before reading anything.
+	input := []byte{0xff, 0xff, 0xff, 0xff, 0x0f, 1, 0, 0, 0, 0, 0, 0, 0}
+
+	allocated := allocDuring(func() {
+		des := NewDeserializer(input)
+		assert.Nil(t, DeserializeSequence[seqItem](des))
+		assert.Error(t, des.Error())
+	})
+	assert.Less(t, allocated, uint64(1<<20))
+
+	allocated = allocDuring(func() {
+		des := NewDeserializer(input)
+		out := DeserializeSequenceWithFunction(des, func(des *Deserializer, out *[64]byte) {
+			des.ReadFixedBytesInto(out[:])
+		})
+		assert.Nil(t, out)
+		assert.Error(t, des.Error())
+	})
+	assert.Less(t, allocated, uint64(1<<20))
+
+	// Valid sequences still decode.
+	des := NewDeserializer([]byte{0x02, 1, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0})
+	out := DeserializeSequence[seqItem](des)
+	require.NoError(t, des.Error())
+	assert.Equal(t, []seqItem{{1}, {2}}, out)
+	des = NewDeserializer([]byte{0x00})
+	out = DeserializeSequence[seqItem](des)
+	require.NoError(t, des.Error())
+	assert.Empty(t, out)
+}
+
+//nolint:paralleltest // measures process-wide allocations
+func Test_ReadFixedBytesRejectsOversizedLengthBeforeAllocating(t *testing.T) {
+	allocated := allocDuring(func() {
+		des := NewDeserializer([]byte{0x01, 0x02})
+		assert.Nil(t, des.ReadFixedBytes(0xFFFFFFFF))
+		assert.Error(t, des.Error())
+	})
+	assert.Less(t, allocated, uint64(1<<20))
+
+	des := NewDeserializer([]byte{0x01})
+	assert.Nil(t, des.ReadFixedBytes(-1))
+	require.Error(t, des.Error())
 }

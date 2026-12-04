@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"reflect"
+	"sync"
 	"unsafe"
 
 	"github.com/aptos-labs/aptos-go-sdk/v2/internal/bcs"
@@ -34,11 +35,25 @@ const (
 //
 // Note: SlhDsaPrivateKey must be wrapped with [SingleSigner] to implement [Signer].
 //
+// Performance and availability: SLH-DSA-SHA2-128s signing is slow (roughly
+// hundreds of milliseconds to a few seconds per signature, depending on the
+// hardware) and signatures are 7,856 bytes, so avoid it on latency-sensitive
+// paths. On-chain use is gated by the SLH_DSA_SHA2_128S_SIGNATURE feature flag
+// (107); transactions are rejected on networks where it is not enabled.
+//
+// SlhDsaPrivateKey is safe for concurrent use through its methods: signing and
+// reads take a read lock, while [SlhDsaPrivateKey.FromBytes] and
+// [SlhDsaPrivateKey.Clear] take the write lock. Inner must not be mutated
+// directly while other goroutines use the key.
+//
 // Implements:
 //   - [MessageSigner]
 //   - [CryptoMaterial]
 type SlhDsaPrivateKey struct {
 	Inner slhdsa.PrivateKey
+
+	// mu guards Inner against concurrent Clear/FromBytes while signing or reading.
+	mu sync.RWMutex
 }
 
 // GenerateSlhDsaPrivateKey generates a new random SLH-DSA-SHA2-128s key pair.
@@ -66,11 +81,13 @@ func slhDsaPrivateKeyFromThreeSeeds(threeSeeds []byte) (slhdsa.PrivateKey, error
 	return priv, nil
 }
 
-func (key *SlhDsaPrivateKey) isInitialized() bool {
-	if key == nil || key.Inner.ID != slhdsa.SHA2_128s {
+// isInitializedLocked must be called with key.mu held (read or write).
+func (key *SlhDsaPrivateKey) isInitializedLocked() bool {
+	if key.Inner.ID != slhdsa.SHA2_128s {
 		return false
 	}
 	full, err := key.Inner.MarshalBinary()
+	defer clear(full) // full contains the secret seeds; wipe the transient copy
 	return err == nil && len(full) == SlhDsaSecretKeySize
 }
 
@@ -96,11 +113,17 @@ func zeroSlhDsaPrivateKey(k *slhdsa.PrivateKey) {
 
 // SignMessage signs a message and returns the raw signature.
 //
-// Uses deterministic signing for reproducible signatures.
+// Uses deterministic signing for reproducible signatures. Signing is slow
+// (roughly hundreds of milliseconds to seconds); see [SlhDsaPrivateKey].
 //
 // Implements [MessageSigner].
 func (key *SlhDsaPrivateKey) SignMessage(msg []byte) (Signature, error) {
-	if !key.isInitialized() {
+	if key == nil {
+		return nil, errors.New("SLH-DSA private key is not initialized")
+	}
+	key.mu.RLock()
+	defer key.mu.RUnlock()
+	if !key.isInitializedLocked() {
 		return nil, errors.New("SLH-DSA private key is not initialized")
 	}
 	message := slhdsa.NewMessage(msg)
@@ -126,7 +149,12 @@ func (key *SlhDsaPrivateKey) EmptySignature() Signature {
 //
 // Implements [MessageSigner].
 func (key *SlhDsaPrivateKey) VerifyingKey() VerifyingKey {
-	if !key.isInitialized() {
+	if key == nil {
+		return &SlhDsaPublicKey{}
+	}
+	key.mu.RLock()
+	defer key.mu.RUnlock()
+	if !key.isInitializedLocked() {
 		return &SlhDsaPublicKey{}
 	}
 	pubKey := key.Inner.PublicKey()
@@ -137,10 +165,16 @@ func (key *SlhDsaPrivateKey) VerifyingKey() VerifyingKey {
 //
 // Implements [CryptoMaterial].
 func (key *SlhDsaPrivateKey) Bytes() []byte {
-	if !key.isInitialized() {
+	if key == nil {
+		return nil
+	}
+	key.mu.RLock()
+	defer key.mu.RUnlock()
+	if !key.isInitializedLocked() {
 		return nil
 	}
 	full, err := key.Inner.MarshalBinary()
+	defer clear(full) // wipe the transient 64-byte secret key copy
 	if err != nil || len(full) < SlhDsaPrivateKeySize {
 		return nil
 	}
@@ -168,7 +202,7 @@ func (key *SlhDsaPrivateKey) FromBytes(input []byte) error {
 		if err != nil {
 			return err
 		}
-		key.Inner = priv
+		key.setInner(priv)
 		return nil
 	case SlhDsaSecretKeySize:
 		priv, err := slhDsaPrivateKeyFromThreeSeeds(parsed[:SlhDsaPrivateKeySize])
@@ -176,24 +210,34 @@ func (key *SlhDsaPrivateKey) FromBytes(input []byte) error {
 			return err
 		}
 		full, err := priv.MarshalBinary()
+		defer clear(full) // wipe the transient 64-byte secret key copy
 		if err != nil {
 			return err
 		}
 		if !bytes.Equal(full, parsed) {
 			return errors.New("invalid SLH-DSA secret key: PK root does not match the seeds")
 		}
-		key.Inner = priv
+		key.setInner(priv)
 		return nil
 	default:
 		return fmt.Errorf("SLH-DSA private key must be %d bytes (or %d for a full secret key), got %d", SlhDsaPrivateKeySize, SlhDsaSecretKeySize, len(parsed))
 	}
 }
 
+// setInner replaces the key material under the write lock.
+func (key *SlhDsaPrivateKey) setInner(priv slhdsa.PrivateKey) {
+	key.mu.Lock()
+	defer key.mu.Unlock()
+	key.Inner = priv
+}
+
 // ToHex returns the hex representation with "0x" prefix.
 //
 // Implements [CryptoMaterial].
 func (key *SlhDsaPrivateKey) ToHex() string {
-	return util.BytesToHex(key.Bytes())
+	raw := key.Bytes()
+	defer clear(raw)
+	return util.BytesToHex(raw)
 }
 
 // FromHex parses a hex string into the private key.
@@ -201,6 +245,7 @@ func (key *SlhDsaPrivateKey) ToHex() string {
 // Implements [CryptoMaterial].
 func (key *SlhDsaPrivateKey) FromHex(hexStr string) error {
 	parsed, err := ParsePrivateKey(hexStr, PrivateKeyVariantSlhDsa)
+	defer clear(parsed) // parsed is a fresh buffer holding the secret seeds
 	if err != nil {
 		return err
 	}
@@ -209,10 +254,12 @@ func (key *SlhDsaPrivateKey) FromHex(hexStr string) error {
 
 // ToAIP80 formats the private key as an AIP-80 compliant string.
 func (key *SlhDsaPrivateKey) ToAIP80() (string, error) {
-	if !key.isInitialized() {
+	raw := key.Bytes()
+	defer clear(raw)
+	if raw == nil {
 		return "", errors.New("SLH-DSA private key is not initialized")
 	}
-	return FormatPrivateKey(key.ToHex(), PrivateKeyVariantSlhDsa)
+	return FormatPrivateKey(util.BytesToHex(raw), PrivateKeyVariantSlhDsa)
 }
 
 // String returns a redacted representation to prevent accidental logging.
@@ -220,11 +267,25 @@ func (key *SlhDsaPrivateKey) String() string {
 	return "<SlhDsaPrivateKey:REDACTED>"
 }
 
+// GoString returns the same redacted representation as String, so that %#v
+// does not print the private key material.
+func (key *SlhDsaPrivateKey) GoString() string {
+	return key.String()
+}
+
+// Format implements [fmt.Formatter] so that every formatting verb (%v, %+v,
+// %#v, %s, %x, ...) prints the redacted representation.
+func (key *SlhDsaPrivateKey) Format(f fmt.State, _ rune) {
+	_, _ = io.WriteString(f, key.String())
+}
+
 // Clear zeros out the private key material from memory.
 func (key *SlhDsaPrivateKey) Clear() {
 	if key == nil {
 		return
 	}
+	key.mu.Lock()
+	defer key.mu.Unlock()
 	zeroSlhDsaPrivateKey(&key.Inner)
 	key.Inner = slhdsa.PrivateKey{}
 }
@@ -349,7 +410,7 @@ func (key *SlhDsaPublicKey) MarshalBCS(ser *bcs.Serializer) {
 //
 // Implements [bcs.Unmarshaler].
 func (key *SlhDsaPublicKey) UnmarshalBCS(des *bcs.Deserializer) {
-	bytes := des.ReadBytes()
+	bytes := des.ReadBoundedBytes(SlhDsaPublicKeySize, SlhDsaPublicKeySize)
 	if des.Error() != nil {
 		return
 	}
@@ -427,7 +488,7 @@ func (s *SlhDsaSignature) MarshalBCS(ser *bcs.Serializer) {
 //
 // Implements [bcs.Unmarshaler].
 func (s *SlhDsaSignature) UnmarshalBCS(des *bcs.Deserializer) {
-	bytes := des.ReadBytes()
+	bytes := des.ReadBoundedBytes(SlhDsaSignatureSize, SlhDsaSignatureSize)
 	if des.Error() != nil {
 		return
 	}

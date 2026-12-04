@@ -315,3 +315,48 @@ func TestGenerateSlhDsaSha2128sAccount(t *testing.T) {
 	assert.Equal(t, expected, privStr)
 	assert.Contains(t, privStr, "slh-dsa-sha2-128s-priv-0x")
 }
+
+func TestNewAccountFromSignerRejectsUninitializedKeys(t *testing.T) {
+	t.Parallel()
+	_, err := NewAccountFromSigner(crypto.NewSingleSigner(&crypto.SlhDsaSha2128sPrivateKey{}))
+	require.Error(t, err)
+
+	cleared, err := crypto.GenerateSlhDsaSha2128sPrivateKey()
+	require.NoError(t, err)
+	cleared.Clear()
+	_, err = NewAccountFromSigner(crypto.NewSingleSigner(cleared))
+	require.Error(t, err)
+
+	_, err = NewAccountFromSigner(nil)
+	require.Error(t, err)
+
+	// An explicit address is still accepted as-is (e.g. after key rotation).
+	_, err = NewAccountFromSigner(crypto.NewSingleSigner(&crypto.SlhDsaSha2128sPrivateKey{}), AccountOne)
+	require.NoError(t, err)
+}
+
+// customAuthKeySigner is a custom crypto.Signer (not one of the SDK's own signers)
+// that reports a fixed authentication key.
+type customAuthKeySigner struct {
+	crypto.Signer
+	authKey *crypto.AuthenticationKey
+}
+
+func (c *customAuthKeySigner) AuthKey() *crypto.AuthenticationKey { return c.authKey }
+
+func TestNewAccountFromCustomSigner(t *testing.T) {
+	t.Parallel()
+	key, err := crypto.GenerateEd25519PrivateKey()
+	require.NoError(t, err)
+
+	// Custom signers are trusted to report their own authentication key.
+	authKey := &crypto.AuthenticationKey{}
+	authKey[31] = 0x42
+	account, err := NewAccountFromSigner(&customAuthKeySigner{Signer: key, authKey: authKey})
+	require.NoError(t, err)
+	assert.Equal(t, AccountAddress(*authKey), account.Address)
+
+	// ... but a nil authentication key is rejected.
+	_, err = NewAccountFromSigner(&customAuthKeySigner{Signer: key})
+	require.ErrorContains(t, err, "authentication key is nil")
+}

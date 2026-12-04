@@ -272,6 +272,9 @@ func TestTransferAPT(t *testing.T) {
 	require.True(t, ok, "expected EntryFunctionPayload")
 	assert.Equal(t, "aptos_account", payload.Module.Name)
 	assert.Equal(t, "transfer", payload.Function)
+	// The recipient is a Move address (32 raw bytes), not a vector<u8>.
+	require.Len(t, payload.Args, 2)
+	assert.Equal(t, to, payload.Args[0])
 }
 
 func TestTransferCoins(t *testing.T) {
@@ -290,8 +293,39 @@ func TestTransferCoins(t *testing.T) {
 
 	payload, ok := b.payload.(*aptos.EntryFunctionPayload)
 	require.True(t, ok, "expected EntryFunctionPayload")
+	require.Len(t, payload.Args, 2)
+	assert.Equal(t, to, payload.Args[0])
 	assert.Equal(t, "coin", payload.Module.Name)
 	assert.Equal(t, "transfer", payload.Function)
 	assert.Len(t, payload.TypeArgs, 1)
 	assert.Equal(t, "0x1::aptos_coin::AptosCoin", payload.TypeArgs[0].String())
+}
+
+func TestBuilder_BuildOffline(t *testing.T) {
+	t.Parallel()
+	from := aptos.AccountOne
+	to := aptos.AccountTwo
+
+	raw, err := TransferAPT(from, to, 1000).SequenceNumber(7).BuildOffline(4, 1_900_000_000)
+	require.NoError(t, err)
+	assert.Equal(t, from, raw.Sender)
+	assert.Equal(t, uint64(7), raw.SequenceNumber)
+	assert.Equal(t, uint64(2_000_000), raw.MaxGasAmount)
+	assert.Equal(t, uint64(100), raw.GasUnitPrice)
+	assert.Equal(t, uint64(1_900_000_000), raw.ExpirationTimestampSeconds)
+	assert.Equal(t, uint8(4), raw.ChainID)
+
+	raw, err = TransferAPT(from, to, 1000).SequenceNumber(7).MaxGas(5).GasPrice(6).BuildOffline(1, 2)
+	require.NoError(t, err)
+	assert.Equal(t, uint64(5), raw.MaxGasAmount)
+	assert.Equal(t, uint64(6), raw.GasUnitPrice)
+
+	_, err = TransferAPT(from, to, 1000).BuildOffline(4, 1)
+	require.ErrorContains(t, err, "sequence number")
+	_, err = TransferAPT(from, to, 1000).SequenceNumber(1).EstimateGas().BuildOffline(4, 1)
+	require.Error(t, err)
+	_, err = TransferAPT(from, to, 1000).SequenceNumber(1).SimulateFirst().BuildOffline(4, 1)
+	require.Error(t, err)
+	_, err = New().SequenceNumber(1).BuildOffline(4, 1)
+	require.Error(t, err)
 }

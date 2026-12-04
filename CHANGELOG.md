@@ -11,7 +11,20 @@ adheres to the format set out by [Keep a Changelog](https://keepachangelog.com/e
   - `NewSlhDsaSha2128sAccount` for random SLH-DSA-SHA2-128s SingleKey accounts (mnemonic key derivation is deferred until finalized, matching aptos-ts-sdk#1000)
   - AIP-80 private-key format `slh-dsa-sha2-128s-priv-0x...` (`PrivateKeyVariantSlhDsaSha2128s`) in both v1 and v2
 - [`Fix`] Fix `MultiKeyBitmap.ContainsKey` so set bits other than bit 7 of each byte are reported correctly, harden `MultiKey.Verify` against out-of-bounds/mismatched bitmaps, and validate `MultiKey`/`MultiKeySignature`/`MultiKeyBitmap` BCS lengths in v1 and v2
+- [`Security`] BCS `ReadBytes` now checks the declared length against the remaining input before allocating (a 6-byte payload could previously force a 4 GB allocation); new `Deserializer.ReadBoundedBytes`, used for exact-length SLH-DSA public key / signature decoding
+- [`Breaking`] BCS `Uleb128` now rejects non-canonical encodings (e.g. `a0 00`) and encodings longer than 5 bytes, matching the on-chain BCS decoder
+- [`Fix`] Uninitialized (zero-value or cleared) keys no longer yield a bogus authentication key / address: `AuthenticationKey.FromPublicKey` and `AuthKey()` return the all-zero key instead of e.g. `sha3_256(0x02)`, `AnyPublicKey.Bytes()` returns nil on serialization failure, `NewAccountFromSigner` rejects such keys, and new `crypto.DeriveAuthenticationKey` returns an error for them
 - [`Docs`] Consolidate `CLAUDE.md` into `AGENTS.md`, now the single source of agent guidance for v1 and v2, and remove `CLAUDE.md`
+- [`Security`] `Ed25519PrivateKey` and `SlhDsaSha2128sPrivateKey` now implement `GoString` / `fmt.Formatter`, so every formatting verb (including `%#v`) prints the redacted form instead of the seed bytes
+- [`Security`] SLH-DSA-SHA2-128s private keys wipe transient secret-key copies (`MarshalBinary` output, parsed hex buffers) after use
+- [`Breaking`] `SingleSigner` no longer silently labels unknown signer types as Ed25519: the key variant is taken from the SDK private key type or, for custom `MessageSigner`s, from their `VerifyingKey` type (Ed25519 / Secp256k1 / SLH-DSA); otherwise `SignMessage` / `Sign` return an error, `PubKey` returns nil, `SimulationAuthenticator` returns nil, and `SignatureVariant` / `EmptySignature` panic (matching v2)
+- [`Docs`] Document that SLH-DSA-SHA2-128s signing is slow (hundreds of milliseconds to seconds) and gated by on-chain feature flag 107; add MultiKey, tampered-signature, `AnySignature` golden-prefix and malformed-length SLH-DSA tests
+- [`Security`] BCS `DeserializeSequence` / `DeserializeSequenceWithFunction` no longer pre-allocate the untrusted declared element count (a 13-byte payload declaring 0xFFFFFFFF elements crashed the process with an out-of-memory fatal error); `ReadFixedBytes` checks the remaining input before allocating
+- [`Docs`] Document the `Signer.AuthKey` / `NewAccountFromSigner` trust model: custom `Signer` implementations are trusted to return their own authentication key (not cross-checked against `PubKey()`)
+- [`Fix`] `SignedTransaction.Verify` checked multi-agent and fee-payer transactions against the plain `RawTransaction` message and always failed; it now uses the `RawTransactionWithData` message and, like aptos-core, accepts sender / secondary signatures over either the fee payer or the zero address
+- [`Feature`] `NewMultiAgentRawTransactionWithData` / `NewFeePayerRawTransactionWithData` build multi-agent and sponsored transactions without a node
+- [`Feature`] `crypto.MultiKeySigner` / `crypto.NewMultiKeySigner` sign for MultiKey accounts (e.g. 2-of-2 Ed25519 + SLH-DSA-SHA2-128s) and work with `NewAccountFromSigner`
+- [`Test`] Add the aptos-core shared SLH-DSA-SHA2-128s signed-transaction vectors (single sender, fee payer, 2-of-2 Ed25519 + SLH-DSA MultiKey), checked byte-for-byte through the public API
 
 # v1.14.0 (9/18/2026)
 

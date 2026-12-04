@@ -25,31 +25,98 @@ func NewSingleSigner(input MessageSigner) *SingleSigner {
 }
 
 // SignMessage similar, but doesn't implement [MessageSigner] so there's no circular usage
+//
+// Returns an error if the wrapped signer's key type is not supported by [AnySignature].
 func (key *SingleSigner) SignMessage(msg []byte) (Signature, error) {
+	variant, err := key.signatureVariant()
+	if err != nil {
+		return nil, err
+	}
 	signature, err := key.Signer.SignMessage(msg)
 	if err != nil {
 		return nil, err
 	}
 
 	return &AnySignature{
-		Variant:   key.SignatureVariant(),
+		Variant:   variant,
 		Signature: signature,
 	}, nil
 }
 
-func (key *SingleSigner) SignatureVariant() AnySignatureVariant {
-	sigType := AnySignatureVariantEd25519
+// signatureVariant determines the [AnySignatureVariant] from the wrapped private key
+// type or, for custom [MessageSigner] implementations, from the type of its
+// [VerifyingKey]. Unknown key types are an error rather than defaulting to Ed25519.
+func (key *SingleSigner) signatureVariant() (AnySignatureVariant, error) {
+	if key == nil || key.Signer == nil {
+		return 0, errors.New("single signer has no inner signer")
+	}
 	switch key.Signer.(type) {
 	case *Ed25519PrivateKey:
-		sigType = AnySignatureVariantEd25519
+		return AnySignatureVariantEd25519, nil
 	case *Secp256k1PrivateKey:
-		sigType = AnySignatureVariantSecp256k1
+		return AnySignatureVariantSecp256k1, nil
 	case *SlhDsaSha2128sPrivateKey:
-		sigType = AnySignatureVariantSlhDsaSha2128s
+		return AnySignatureVariantSlhDsaSha2128s, nil
 	}
-	return sigType
+	pubVariant, err := key.publicKeyVariant()
+	if err != nil {
+		return 0, err
+	}
+	switch pubVariant {
+	case AnyPublicKeyVariantEd25519:
+		return AnySignatureVariantEd25519, nil
+	case AnyPublicKeyVariantSecp256k1:
+		return AnySignatureVariantSecp256k1, nil
+	case AnyPublicKeyVariantSlhDsaSha2128s:
+		return AnySignatureVariantSlhDsaSha2128s, nil
+	default:
+		return 0, fmt.Errorf("unsupported public key variant %d for single signer", pubVariant)
+	}
 }
 
+// publicKeyVariant determines the [AnyPublicKeyVariant] from the wrapped private key
+// type or, for custom [MessageSigner] implementations, from the type of its
+// [VerifyingKey]. Unknown key types are an error rather than defaulting to Ed25519.
+func (key *SingleSigner) publicKeyVariant() (AnyPublicKeyVariant, error) {
+	if key == nil || key.Signer == nil {
+		return 0, errors.New("single signer has no inner signer")
+	}
+	switch key.Signer.(type) {
+	case *Ed25519PrivateKey:
+		return AnyPublicKeyVariantEd25519, nil
+	case *Secp256k1PrivateKey:
+		return AnyPublicKeyVariantSecp256k1, nil
+	case *SlhDsaSha2128sPrivateKey:
+		return AnyPublicKeyVariantSlhDsaSha2128s, nil
+	}
+	switch vk := key.Signer.VerifyingKey().(type) {
+	case *Ed25519PublicKey:
+		return AnyPublicKeyVariantEd25519, nil
+	case *Secp256k1PublicKey:
+		return AnyPublicKeyVariantSecp256k1, nil
+	case *SlhDsaSha2128sPublicKey:
+		return AnyPublicKeyVariantSlhDsaSha2128s, nil
+	default:
+		return 0, fmt.Errorf("unsupported key type for single signer: %T (verifying key %T)", key.Signer, vk)
+	}
+}
+
+// SignatureVariant returns the [AnySignatureVariant] for the wrapped signer.
+//
+// Panics if the wrapped signer's key type is unsupported (previously this silently
+// returned [AnySignatureVariantEd25519]); [SingleSigner.SignMessage] and
+// [SingleSigner.Sign] return an error in that case instead.
+func (key *SingleSigner) SignatureVariant() AnySignatureVariant {
+	variant, err := key.signatureVariant()
+	if err != nil {
+		panic(err.Error())
+	}
+	return variant
+}
+
+// EmptySignature returns an [AnySignature] with an empty inner signature for simulation.
+//
+// Panics if the wrapped signer's key type is unsupported; see [SingleSigner.SignatureVariant].
 func (key *SingleSigner) EmptySignature() *AnySignature {
 	return &AnySignature{
 		Variant:   key.SignatureVariant(),
@@ -86,6 +153,8 @@ func (key *SingleSigner) Sign(msg []byte) (*AccountAuthenticator, error) {
 
 // SimulationAuthenticator creates a new [AccountAuthenticator] for simulation purposes
 //
+// Returns nil if the wrapped signer's key type is unsupported.
+//
 // Implements:
 //   - [Signer]
 func (key *SingleSigner) SimulationAuthenticator() *AccountAuthenticator {
@@ -114,22 +183,19 @@ func (key *SingleSigner) AuthKey() *AuthenticationKey {
 
 // PubKey Retrieve the [PublicKey] for [Signature] verification
 //
+// Returns nil if the wrapped signer's key type is unsupported (previously it was
+// silently labeled as Ed25519).
+//
 // Implements:
 //   - [Signer]
 func (key *SingleSigner) PubKey() PublicKey {
-	innerPubKey := key.Signer.VerifyingKey()
-	keyType := AnyPublicKeyVariantEd25519
-	switch key.Signer.(type) {
-	case *Ed25519PrivateKey:
-		keyType = AnyPublicKeyVariantEd25519
-	case *Secp256k1PrivateKey:
-		keyType = AnyPublicKeyVariantSecp256k1
-	case *SlhDsaSha2128sPrivateKey:
-		keyType = AnyPublicKeyVariantSlhDsaSha2128s
+	keyType, err := key.publicKeyVariant()
+	if err != nil {
+		return nil
 	}
 	return &AnyPublicKey{
 		Variant: keyType,
-		PubKey:  innerPubKey,
+		PubKey:  key.Signer.VerifyingKey(),
 	}
 }
 
@@ -231,8 +297,14 @@ func (key *AnyPublicKey) Scheme() uint8 {
 //
 // Implements:
 //   - [CryptoMaterial]
+//
+// Returns nil if the key cannot be serialized (for example, if its inner public
+// key is nil or uninitialized).
 func (key *AnyPublicKey) Bytes() []byte {
-	val, _ := bcs.Serialize(key)
+	val, err := bcs.Serialize(key)
+	if err != nil {
+		return nil
+	}
 	return val
 }
 

@@ -33,6 +33,28 @@
 //	    MaxGas(10000).
 //	    SignAndSubmit(ctx, sender)
 //
+// # Offline Signing and Transaction Bytes
+//
+// Transactions can be moved between machines as BCS bytes, e.g. built and
+// signed on an air-gapped host and submitted from an online one:
+//
+//	// Offline: build without a node, sign, serialize.
+//	raw, err := transaction.TransferAPT(sender.Address(), recipient, amount).
+//	    SequenceNumber(seq).
+//	    BuildOffline(chainID, expirationUnixSecs)
+//	signed, err := aptos.SignTransaction(sender, raw)
+//	wire, err := signed.Bytes()
+//
+//	// Online: parse strictly and submit.
+//	signed, err := aptos.SignedTransactionFromBytes(wire)
+//	result, err := client.SubmitTransaction(ctx, signed)
+//
+// The same Bytes / *FromBytes pairs exist for [RawTransaction],
+// [AccountAuthenticator] (to collect co-signer or fee-payer signatures), and
+// the RawTransactionWithData bodies [MultiAgentTransaction] and
+// [FeePayerTransaction]. The parsers reject trailing bytes and non-canonical
+// encodings, so a parsed value re-encodes to exactly the input bytes.
+//
 // # Keyless Authentication
 //
 // Authenticate users with OpenID Connect providers:

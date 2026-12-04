@@ -6,8 +6,10 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"reflect"
+	"strings"
 	"testing"
 	"unsafe"
 
@@ -596,4 +598,115 @@ func TestSlhDsaSha2128sCrossSDKVectors(t *testing.T) {
 	auth, err := NewSingleSigner(sigPriv).Sign(msgBytes)
 	require.NoError(t, err)
 	assert.True(t, auth.Verify(msgBytes))
+}
+
+func TestSlhDsaSha2128sMalformedBCSRejectedBeforeAllocation(t *testing.T) {
+	t.Parallel()
+	// AnySignature variant 4 with a 0xFFFFFFFF length prefix and no payload: must
+	// fail fast instead of allocating 4 GB.
+	require.Error(t, bcs.Deserialize(&AnySignature{}, []byte{0x04, 0xff, 0xff, 0xff, 0xff, 0x0f}))
+	// AnyPublicKey variant 5 with an oversized length.
+	require.Error(t, bcs.Deserialize(&AnyPublicKey{}, []byte{0x05, 0xff, 0xff, 0xff, 0xff, 0x0f}))
+	// Non-canonical length prefix (0xa0 0x00 == 32) must be rejected.
+	nonCanonical := append([]byte{0x05, 0xa0, 0x00}, make([]byte, SlhDsaSha2128sPublicKeyLength)...)
+	require.Error(t, bcs.Deserialize(&AnyPublicKey{}, nonCanonical))
+
+	// Wrong-length payloads that are fully present must be rejected too.
+	for _, n := range []int{SlhDsaSha2128sSignatureLength - 1, SlhDsaSha2128sSignatureLength + 1} {
+		ser := &bcs.Serializer{}
+		ser.WriteBytes(make([]byte, n))
+		des := bcs.NewDeserializer(ser.ToBytes())
+		(&SlhDsaSha2128sSignature{}).UnmarshalBCS(des)
+		require.Error(t, des.Error(), "signature length %d", n)
+	}
+	for _, n := range []int{SlhDsaSha2128sPublicKeyLength - 1, SlhDsaSha2128sPublicKeyLength + 1} {
+		ser := &bcs.Serializer{}
+		ser.WriteBytes(make([]byte, n))
+		des := bcs.NewDeserializer(ser.ToBytes())
+		(&SlhDsaSha2128sPublicKey{}).UnmarshalBCS(des)
+		require.Error(t, des.Error(), "public key length %d", n)
+	}
+}
+
+func TestSlhDsaSha2128sAnySignatureGoldenPrefixAndTamper(t *testing.T) {
+	t.Parallel()
+	key := testSlhDsaPrivateKey(t)
+	signer := NewSingleSigner(key)
+	msg := []byte(testSlhDsaMessageHex)
+	sig, err := signer.SignMessage(msg)
+	require.NoError(t, err)
+	anySig, ok := sig.(*AnySignature)
+	require.True(t, ok)
+
+	// BCS(AnySignature::SlhDsa_Sha2_128s) = variant 4 || ULEB128(7856) = 0xb0 0x3d || sig.
+	sigBytes, err := bcs.Serialize(anySig)
+	require.NoError(t, err)
+	require.Len(t, sigBytes, 3+SlhDsaSha2128sSignatureLength)
+	assert.Equal(t, []byte{0x04, 0xb0, 0x3d}, sigBytes[:3])
+
+	pub := signer.PubKey()
+	require.True(t, pub.Verify(msg, anySig))
+
+	// Flipping any byte of the signature must make verification fail.
+	for _, idx := range []int{0, SlhDsaSha2128sSignatureLength / 2, SlhDsaSha2128sSignatureLength - 1} {
+		tampered := &SlhDsaSha2128sSignature{}
+		require.NoError(t, tampered.FromBytes(anySig.Signature.Bytes()))
+		tampered.Inner[idx] ^= 0x01
+		assert.False(t, pub.Verify(msg, tampered.ToAnySignature()), "tampered byte %d", idx)
+	}
+}
+
+func TestSlhDsaSha2128sUninitializedKeyHasNoBogusAuthKey(t *testing.T) {
+	t.Parallel()
+	zero := &AuthenticationKey{}
+	// sha3_256(0x02) is what an empty AnyPublicKey serialization used to hash to.
+	bogus := &AuthenticationKey{}
+	bogus.FromBytesAndScheme(nil, SingleKeyScheme)
+
+	zeroPub := &SlhDsaSha2128sPublicKey{}
+	anyPub := zeroPub.ToAnyPublicKey()
+	assert.Nil(t, anyPub.Bytes())
+	for _, pk := range []PublicKey{zeroPub, anyPub, (*SlhDsaSha2128sPublicKey)(nil), (*AnyPublicKey)(nil), &AnyPublicKey{}} {
+		_, err := DeriveAuthenticationKey(pk)
+		require.Error(t, err, "%T", pk)
+	}
+	assert.Equal(t, zero, zeroPub.AuthKey())
+	assert.Equal(t, zero, anyPub.AuthKey())
+	assert.NotEqual(t, bogus, anyPub.AuthKey())
+	assert.Equal(t, zero, NewSingleSigner(&SlhDsaSha2128sPrivateKey{}).AuthKey())
+
+	// Initialized keys derive the same key through both paths.
+	key := testSlhDsaPrivateKey(t)
+	derived, err := DeriveAuthenticationKey(key.PublicKey())
+	require.NoError(t, err)
+	assert.Equal(t, key.PublicKey().AuthKey(), derived)
+	assert.Equal(t, NewSingleSigner(key).AuthKey(), derived)
+}
+
+func TestPrivateKeyFormattingRedactsAllVerbs(t *testing.T) {
+	t.Parallel()
+	ed, err := GenerateEd25519PrivateKey()
+	require.NoError(t, err)
+	secp, err := GenerateSecp256k1Key()
+	require.NoError(t, err)
+	slh := testSlhDsaPrivateKey(t)
+
+	keys := map[string]CryptoMaterial{"ed25519": ed, "secp256k1": secp, "slh-dsa": slh}
+	for name, key := range keys {
+		raw := key.Bytes()
+		require.NotEmpty(t, raw)
+		hexNo0x := hex.EncodeToString(raw)
+		for _, verb := range []string{"%v", "%+v", "%#v", "%s", "%x", "%X", "%q", "%d"} {
+			out := fmt.Sprintf(verb, key)
+			assert.NotContains(t, strings.ToLower(out), hexNo0x[:16], "%s %s leaked: %s", name, verb, out)
+			// Byte-list style output (e.g. %#v of a []byte field) must not appear either.
+			assert.NotContains(t, out, fmt.Sprintf("0x%x, 0x%x", raw[0], raw[1]), "%s %s leaked: %s", name, verb, out)
+			assert.NotContains(t, out, fmt.Sprintf("%d %d %d", raw[0], raw[1], raw[2]), "%s %s leaked: %s", name, verb, out)
+		}
+	}
+	assert.Equal(t, ed.String(), fmt.Sprintf("%#v", ed))
+	assert.Equal(t, slh.String(), fmt.Sprintf("%#v", slh))
+	// GoString is redacted when called directly too (fmt routes %#v through Format).
+	assert.Equal(t, ed.String(), ed.GoString())
+	assert.Equal(t, slh.String(), slh.GoString())
 }
