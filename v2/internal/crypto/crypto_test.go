@@ -8,6 +8,7 @@ import (
 	"os"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"unsafe"
 
@@ -1619,17 +1620,27 @@ func TestSlhDsaPrivateKey_ClearZerosSeeds(t *testing.T) {
 		//nolint:gosec // test inspects backing array to confirm Clear() zeros memory in place
 		return reflect.NewAt(f.Type(), unsafe.Pointer(f.UnsafeAddr())).Elem().Bytes()
 	}
+	// If circl renames these unexported fields, FieldByName returns an invalid
+	// Value and extractSlice panics, failing this test loudly so that
+	// zeroSlhDsaPrivateKey can be updated.
 	innerVal := reflect.ValueOf(&key.Inner).Elem()
 	skSeed := extractSlice(innerVal, "seed")
 	prfKey := extractSlice(innerVal, "prfKey")
+	pubVal := innerVal.FieldByName("publicKey")
+	pkSeed := extractSlice(pubVal, "seed")
+	pkRoot := extractSlice(pubVal, "root")
 	require.Len(t, skSeed, 16)
 	require.Len(t, prfKey, 16)
+	require.Len(t, pkSeed, 16)
+	require.Len(t, pkRoot, 16)
 
 	key.Clear()
 
 	zeros := make([]byte, 16)
 	assert.Equal(t, zeros, skSeed)
 	assert.Equal(t, zeros, prfKey)
+	assert.Equal(t, zeros, pkSeed)
+	assert.Equal(t, zeros, pkRoot)
 	assert.Nil(t, key.Bytes())
 	_, err = key.SignMessage([]byte("after clear"))
 	require.Error(t, err)
@@ -3009,4 +3020,42 @@ func TestPrivateKeyFormattingRedactsAllVerbs(t *testing.T) {
 	}
 	assert.Equal(t, ed.String(), fmt.Sprintf("%#v", ed))
 	assert.Equal(t, slh.String(), fmt.Sprintf("%#v", slh))
+}
+
+// TestSlhDsaPrivateKey_ConcurrentClearAndSign must pass under `go test -race`:
+// Clear/FromBytes and SignMessage/Bytes on the same key must not race.
+func TestSlhDsaPrivateKey_ConcurrentClearAndSign(t *testing.T) {
+	t.Parallel()
+	seed := make([]byte, SlhDsaPrivateKeySize)
+	for i := range seed {
+		seed[i] = byte(i)
+	}
+	key := &SlhDsaPrivateKey{}
+	require.NoError(t, key.FromBytes(seed))
+
+	var wg sync.WaitGroup
+	for range 2 {
+		wg.Go(func() {
+			// Either a valid signature or a clean "not initialized" error; never a panic.
+			sig, err := key.SignMessage([]byte("concurrent"))
+			if err == nil {
+				assert.Len(t, sig.Bytes(), SlhDsaSignatureSize)
+			}
+		})
+	}
+	wg.Go(func() {
+		for range 20 {
+			_ = key.Bytes()
+			_ = key.VerifyingKey()
+			_, _ = key.ToAIP80()
+		}
+	})
+	wg.Go(func() {
+		for range 20 {
+			key.Clear()
+			assert.NoError(t, key.FromBytes(seed))
+		}
+	})
+	wg.Wait()
+	assert.Equal(t, seed, key.Bytes())
 }

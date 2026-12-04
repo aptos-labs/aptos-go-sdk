@@ -16,6 +16,7 @@ adheres to the format set out by [Keep a Changelog](https://keepachangelog.com/e
 - [`Fix`] Uninitialized (zero-value or cleared) keys no longer yield a bogus authentication key / address: `AuthenticationKey.FromPublicKey` and `AuthKey()` return the all-zero key instead of e.g. `sha3_256(0x02)`, `AnyPublicKey.Bytes()` returns nil on serialization failure, `NewAccountFromSigner` rejects such keys, and new `crypto.DeriveAuthenticationKey` returns an error for them
 - [`Docs`] Consolidate `CLAUDE.md` into `AGENTS.md`, now the single source of agent guidance for v1 and v2, and remove `CLAUDE.md`
 - [`Security`] `Ed25519PrivateKey` and `SlhDsaSha2128sPrivateKey` now implement `GoString` / `fmt.Formatter`, so every formatting verb (including `%#v`) prints the redacted form instead of the seed bytes
+- [`Security`] SLH-DSA-SHA2-128s private keys wipe transient secret-key copies (`MarshalBinary` output, parsed hex buffers) after use
 
 # v1.14.0 (9/18/2026)
 

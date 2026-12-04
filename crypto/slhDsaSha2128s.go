@@ -100,6 +100,7 @@ func (key *SlhDsaSha2128sPrivateKey) isInitialized() bool {
 		return false
 	}
 	full, err := key.Inner.MarshalBinary()
+	defer clear(full) // full contains the secret seeds; wipe the transient copy
 	return err == nil && len(full) == SlhDsaSha2128sSecretKeyLength
 }
 
@@ -183,6 +184,7 @@ func (key *SlhDsaSha2128sPrivateKey) Bytes() []byte {
 		return nil
 	}
 	full, err := key.Inner.MarshalBinary()
+	defer clear(full) // wipe the transient 64-byte secret key copy
 	if err != nil || len(full) < SlhDsaSha2128sPrivateKeyLength {
 		return nil
 	}
@@ -219,6 +221,7 @@ func (key *SlhDsaSha2128sPrivateKey) FromBytes(input []byte) error {
 			return err
 		}
 		full, err := priv.MarshalBinary()
+		defer clear(full) // wipe the transient 64-byte secret key copy
 		if err != nil {
 			return err
 		}
@@ -237,7 +240,9 @@ func (key *SlhDsaSha2128sPrivateKey) FromBytes(input []byte) error {
 // Implements:
 //   - [CryptoMaterial]
 func (key *SlhDsaSha2128sPrivateKey) ToHex() string {
-	return util.BytesToHex(key.Bytes())
+	raw := key.Bytes()
+	defer clear(raw)
+	return util.BytesToHex(raw)
 }
 
 // FromHex sets the private key from a hex string, with or without a leading 0x,
@@ -247,6 +252,7 @@ func (key *SlhDsaSha2128sPrivateKey) ToHex() string {
 //   - [CryptoMaterial]
 func (key *SlhDsaSha2128sPrivateKey) FromHex(hexStr string) error {
 	parsed, err := ParsePrivateKey(hexStr, PrivateKeyVariantSlhDsaSha2128s)
+	defer clear(parsed) // parsed is a fresh buffer holding the secret seeds
 	if err != nil {
 		return err
 	}

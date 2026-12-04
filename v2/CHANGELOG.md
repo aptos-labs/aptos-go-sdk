@@ -12,6 +12,7 @@ adheres to the format set out by [Keep a Changelog](https://keepachangelog.com/e
 - [`Breaking`] BCS `Uleb128` now rejects non-canonical encodings (e.g. `a0 00`), matching the on-chain BCS decoder; SLH-DSA public keys and signatures are decoded with exact-length bounded reads
 - [`Fix`] Uninitialized (zero-value or cleared) keys no longer yield an address: `account.FromSigner` rejects them, and new `aptos.DeriveAuthenticationKey` returns an error for them (`AuthKey()` still returns the all-zero key, now consistently with v1)
 - [`Security`] `Ed25519PrivateKey` and `SlhDsaPrivateKey` now implement `GoString` / `fmt.Formatter`, so every formatting verb (including `%#v`) prints the redacted form instead of the seed bytes
+- [`Security`] `SlhDsaPrivateKey` now guards its key material with a mutex (like `Ed25519PrivateKey`), so `Clear` / `FromBytes` are race-free against `SignMessage` / `Bytes`, and wipes transient secret-key copies after use
 
 # v2.3.0 (10/9/2026)
 
