@@ -1592,8 +1592,8 @@ func TestSlhDsaZeroValueKeysDoNotPanic(t *testing.T) {
 		assert.False(t, (&MultiKey{SignaturesRequired: 1}).Verify([]byte("hello"), nilMKSig))
 		require.Error(t, bcs.Deserialize(&MultiKey{}, []byte{MaxMultiKeySignatures + 1}))
 		require.Error(t, bcs.Deserialize(&MultiKeySignature{}, []byte{MaxMultiKeySignatures + 1}))
-		// 0 signatures with 1 set bit in bitmap (num_bits=8, len=1, byte=0x80) must fail.
-		require.Error(t, bcs.Deserialize(&MultiKeySignature{}, []byte{0x00, 0x08, 0x00, 0x01, 0x80}))
+		// 0 signatures with 1 set bit in bitmap (len=1, byte=0x80) must fail.
+		require.Error(t, bcs.Deserialize(&MultiKeySignature{}, []byte{0x00, 0x01, 0x80}))
 
 		// SingleKey / AnyPublicKey / AnySignature nil & empty-BCS guards.
 		var nilAnyPub *AnyPublicKey

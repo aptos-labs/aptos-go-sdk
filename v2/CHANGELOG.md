@@ -16,6 +16,7 @@ adheres to the format set out by [Keep a Changelog](https://keepachangelog.com/e
 - [`Docs`] Document that SLH-DSA-SHA2-128s signing is slow (hundreds of milliseconds to seconds) and gated by on-chain feature flag 107; add MultiKey, tampered-signature, `AnySignature` golden-prefix and malformed-length SLH-DSA tests
 - [`Security`] BCS `DeserializeSequence` / `DeserializeSequenceFunc` and reflection `Unmarshal` of slices no longer pre-allocate the untrusted declared element count (a 13-byte payload declaring 0xFFFFFFFF elements crashed the process with an out-of-memory fatal error)
 - [`Docs`] Document the `Signer.AuthKey` / `account.FromSigner` trust model: custom `Signer` implementations are trusted to return their own authentication key (not cross-checked against `PubKey()`)
+- [`Fix`] `MultiKeySignature` bitmaps now BCS-encode as `aptos_bitvec::BitVec` (a plain `Vec<u8>`); v2 previously prefixed a `u16` bit count, so MultiKey authenticators could not be decoded on chain
 
 # v2.3.0 (10/9/2026)
 

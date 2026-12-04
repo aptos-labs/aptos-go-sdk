@@ -354,9 +354,9 @@ func (ea *MultiKeyAuthenticator) UnmarshalBCS(des *bcs.Deserializer) {
 }
 
 // MultiKeyBitmap tracks which keys in a MultiKey have signed.
-// The bitmap format follows the Aptos BitVec specification:
-// - num_bits: u16 (little-endian) - total number of bits (keys)
-// - bytes: Vec<u8> - packed bits where bit 0 is MSB of first byte
+// The on-chain format is aptos_bitvec::BitVec, which BCS-serializes as a plain
+// Vec<u8> (ULEB128 length + bytes) of packed bits where bit 0 is the MSB of the
+// first byte. The number of bits is tracked locally only and is NOT serialized.
 //
 // Implements [bcs.Struct].
 type MultiKeyBitmap struct {
@@ -442,32 +442,16 @@ func (bm *MultiKeyBitmap) Indices() []uint8 {
 	return indices
 }
 
-// MarshalBCS serializes the bitmap to BCS following the Aptos BitVec format:
-// - num_bits as u16 little-endian
-// - bytes as Vec<u8> (ULEB128 length + bytes)
+// MarshalBCS serializes the bitmap to BCS as aptos_bitvec::BitVec: the packed
+// bytes as a Vec<u8> (ULEB128 length + bytes), with no bit count.
 func (bm *MultiKeyBitmap) MarshalBCS(ser *bcs.Serializer) {
-	ser.U16(bm.numBits)
 	ser.WriteBytes(bm.inner)
 }
 
-// UnmarshalBCS deserializes the bitmap from BCS following the Aptos BitVec format.
+// UnmarshalBCS deserializes the bitmap from the aptos_bitvec::BitVec BCS format.
 func (bm *MultiKeyBitmap) UnmarshalBCS(des *bcs.Deserializer) {
-	bm.numBits = des.U16()
-	if des.Error() != nil {
-		return
-	}
-	if bm.numBits > uint16(MaxMultiKeySignatures) {
-		des.SetError(fmt.Errorf("bitmap num_bits %d exceeds maximum %d", bm.numBits, MaxMultiKeySignatures))
-		return
-	}
-
 	length := des.Uleb128()
 	if des.Error() != nil {
-		return
-	}
-	expectedLen := (uint32(bm.numBits) + 7) / 8
-	if length != expectedLen {
-		des.SetError(fmt.Errorf("bitmap bytes length mismatch: expected %d for %d bits, got %d", expectedLen, bm.numBits, length))
 		return
 	}
 	if length > uint32(MaxMultiKeyBitmapBytes) {
@@ -480,6 +464,7 @@ func (bm *MultiKeyBitmap) UnmarshalBCS(des *bcs.Deserializer) {
 	}
 	bm.inner = make([]byte, length)
 	des.ReadFixedBytesInto(bm.inner)
+	bm.numBits = uint16(length) * 8
 }
 
 func keyIndices(index uint8) (uint8, uint8) {
