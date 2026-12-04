@@ -349,7 +349,7 @@ func (key *SlhDsaPublicKey) MarshalBCS(ser *bcs.Serializer) {
 //
 // Implements [bcs.Unmarshaler].
 func (key *SlhDsaPublicKey) UnmarshalBCS(des *bcs.Deserializer) {
-	bytes := des.ReadBytes()
+	bytes := des.ReadBoundedBytes(SlhDsaPublicKeySize, SlhDsaPublicKeySize)
 	if des.Error() != nil {
 		return
 	}
@@ -427,7 +427,7 @@ func (s *SlhDsaSignature) MarshalBCS(ser *bcs.Serializer) {
 //
 // Implements [bcs.Unmarshaler].
 func (s *SlhDsaSignature) UnmarshalBCS(des *bcs.Deserializer) {
-	bytes := des.ReadBytes()
+	bytes := des.ReadBoundedBytes(SlhDsaSignatureSize, SlhDsaSignatureSize)
 	if des.Error() != nil {
 		return
 	}
