@@ -220,6 +220,18 @@ func (key *SlhDsaPrivateKey) String() string {
 	return "<SlhDsaPrivateKey:REDACTED>"
 }
 
+// GoString returns the same redacted representation as String, so that %#v
+// does not print the private key material.
+func (key *SlhDsaPrivateKey) GoString() string {
+	return key.String()
+}
+
+// Format implements [fmt.Formatter] so that every formatting verb (%v, %+v,
+// %#v, %s, %x, ...) prints the redacted representation.
+func (key *SlhDsaPrivateKey) Format(f fmt.State, _ rune) {
+	_, _ = io.WriteString(f, key.String())
+}
+
 // Clear zeros out the private key material from memory.
 func (key *SlhDsaPrivateKey) Clear() {
 	if key == nil {

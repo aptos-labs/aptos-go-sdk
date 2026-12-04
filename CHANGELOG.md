@@ -15,6 +15,7 @@ adheres to the format set out by [Keep a Changelog](https://keepachangelog.com/e
 - [`Breaking`] BCS `Uleb128` now rejects non-canonical encodings (e.g. `a0 00`) and encodings longer than 5 bytes, matching the on-chain BCS decoder
 - [`Fix`] Uninitialized (zero-value or cleared) keys no longer yield a bogus authentication key / address: `AuthenticationKey.FromPublicKey` and `AuthKey()` return the all-zero key instead of e.g. `sha3_256(0x02)`, `AnyPublicKey.Bytes()` returns nil on serialization failure, `NewAccountFromSigner` rejects such keys, and new `crypto.DeriveAuthenticationKey` returns an error for them
 - [`Docs`] Consolidate `CLAUDE.md` into `AGENTS.md`, now the single source of agent guidance for v1 and v2, and remove `CLAUDE.md`
+- [`Security`] `Ed25519PrivateKey` and `SlhDsaSha2128sPrivateKey` now implement `GoString` / `fmt.Formatter`, so every formatting verb (including `%#v`) prints the redacted form instead of the seed bytes
 
 # v1.14.0 (9/18/2026)
 

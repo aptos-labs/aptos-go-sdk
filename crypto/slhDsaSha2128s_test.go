@@ -6,8 +6,10 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"reflect"
+	"strings"
 	"testing"
 	"unsafe"
 
@@ -679,4 +681,29 @@ func TestSlhDsaSha2128sUninitializedKeyHasNoBogusAuthKey(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, key.PublicKey().AuthKey(), derived)
 	assert.Equal(t, NewSingleSigner(key).AuthKey(), derived)
+}
+
+func TestPrivateKeyFormattingRedactsAllVerbs(t *testing.T) {
+	t.Parallel()
+	ed, err := GenerateEd25519PrivateKey()
+	require.NoError(t, err)
+	secp, err := GenerateSecp256k1Key()
+	require.NoError(t, err)
+	slh := testSlhDsaPrivateKey(t)
+
+	keys := map[string]CryptoMaterial{"ed25519": ed, "secp256k1": secp, "slh-dsa": slh}
+	for name, key := range keys {
+		raw := key.Bytes()
+		require.NotEmpty(t, raw)
+		hexNo0x := hex.EncodeToString(raw)
+		for _, verb := range []string{"%v", "%+v", "%#v", "%s", "%x", "%X", "%q", "%d"} {
+			out := fmt.Sprintf(verb, key)
+			assert.NotContains(t, strings.ToLower(out), hexNo0x[:16], "%s %s leaked: %s", name, verb, out)
+			// Byte-list style output (e.g. %#v of a []byte field) must not appear either.
+			assert.NotContains(t, out, fmt.Sprintf("0x%x, 0x%x", raw[0], raw[1]), "%s %s leaked: %s", name, verb, out)
+			assert.NotContains(t, out, fmt.Sprintf("%d %d %d", raw[0], raw[1], raw[2]), "%s %s leaked: %s", name, verb, out)
+		}
+	}
+	assert.Equal(t, ed.String(), fmt.Sprintf("%#v", ed))
+	assert.Equal(t, slh.String(), fmt.Sprintf("%#v", slh))
 }
