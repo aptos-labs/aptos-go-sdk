@@ -17,6 +17,8 @@ adheres to the format set out by [Keep a Changelog](https://keepachangelog.com/e
 - [`Security`] BCS `DeserializeSequence` / `DeserializeSequenceFunc` and reflection `Unmarshal` of slices no longer pre-allocate the untrusted declared element count (a 13-byte payload declaring 0xFFFFFFFF elements crashed the process with an out-of-memory fatal error)
 - [`Docs`] Document the `Signer.AuthKey` / `account.FromSigner` trust model: custom `Signer` implementations are trusted to return their own authentication key (not cross-checked against `PubKey()`)
 - [`Fix`] `MultiKeySignature` bitmaps now BCS-encode as `aptos_bitvec::BitVec` (a plain `Vec<u8>`); v2 previously prefixed a `u16` bit count, so MultiKey authenticators could not be decoded on chain
+- [`Fix`] `transaction.TransferAPT` / `TransferCoins` passed the recipient as `[]byte`, which encodes as a 33-byte `vector<u8>` instead of a 32-byte `address` argument
+- [`Feature`] `transaction.Builder.BuildOffline(chainID, expirationTimestampSecs)` builds a `RawTransaction` without contacting a node (offline / cold signing)
 
 # v2.3.0 (10/9/2026)
 
