@@ -1,0 +1,149 @@
+package crypto
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"sort"
+)
+
+// region MultiKeySigner
+
+// MultiKeySigner signs for a [MultiKey] account (e.g. a mixed Ed25519 + SLH-DSA-SHA2-128s
+// account) with the private keys it holds.
+//
+// Every held key signs, so at least [MultiKey.SignaturesRequired] keys must be provided.
+// Use it with NewAccountFromSigner to get an account whose address is the MultiKey
+// authentication key.
+//
+// Implements:
+//   - [Signer]
+type MultiKeySigner struct {
+	publicKey *MultiKey
+	indices   []uint8                 // sorted key indices of the held signers
+	signers   map[uint8]*SingleSigner // index in publicKey.PubKeys -> signer
+}
+
+// NewMultiKeySigner creates a [MultiKeySigner] for publicKey from signers keyed by their
+// index in publicKey.PubKeys, e.g. [*Ed25519PrivateKey], [*Secp256k1PrivateKey] or
+// [*SlhDsaSha2128sPrivateKey] (each is signed with as a SingleKey [AnySignature]).
+//
+// Returns an error if publicKey is invalid, an index is out of range, a signer's public
+// key does not match the key at its index, or fewer than SignaturesRequired signers are
+// given.
+func NewMultiKeySigner(publicKey *MultiKey, signers map[uint8]MessageSigner) (*MultiKeySigner, error) {
+	if publicKey == nil {
+		return nil, errors.New("multi key signer: public key is nil")
+	}
+	numKeys := len(publicKey.PubKeys)
+	if numKeys == 0 || numKeys > int(MaxMultiKeySignatures) {
+		return nil, fmt.Errorf("multi key signer: number of public keys must be in [1, %d], got %d", MaxMultiKeySignatures, numKeys)
+	}
+	if publicKey.SignaturesRequired == 0 || int(publicKey.SignaturesRequired) > numKeys {
+		return nil, fmt.Errorf("multi key signer: signatures required must be in [1, %d], got %d", numKeys, publicKey.SignaturesRequired)
+	}
+	if len(signers) < int(publicKey.SignaturesRequired) {
+		return nil, fmt.Errorf("multi key signer: %d signers given but %d signatures are required", len(signers), publicKey.SignaturesRequired)
+	}
+
+	out := &MultiKeySigner{
+		publicKey: publicKey,
+		indices:   make([]uint8, 0, len(signers)),
+		signers:   make(map[uint8]*SingleSigner, len(signers)),
+	}
+	for index, signer := range signers {
+		if int(index) >= numKeys {
+			return nil, fmt.Errorf("multi key signer: index %d out of range for %d public keys", index, numKeys)
+		}
+		if signer == nil {
+			return nil, fmt.Errorf("multi key signer: signer at index %d is nil", index)
+		}
+		single := NewSingleSigner(signer)
+		pubKey, ok := single.PubKey().(*AnyPublicKey)
+		if !ok || pubKey == nil {
+			return nil, fmt.Errorf("multi key signer: unsupported signer type %T at index %d", signer, index)
+		}
+		expected := publicKey.PubKeys[index]
+		if expected == nil || !bytes.Equal(pubKey.Bytes(), expected.Bytes()) {
+			return nil, fmt.Errorf("multi key signer: signer public key does not match public key at index %d", index)
+		}
+		out.signers[index] = single
+		out.indices = append(out.indices, index)
+	}
+	sort.Slice(out.indices, func(i, j int) bool { return out.indices[i] < out.indices[j] })
+	return out, nil
+}
+
+// SignMessage signs msg with every held key and returns a [*MultiKeySignature].
+func (s *MultiKeySigner) SignMessage(msg []byte) (Signature, error) {
+	indexed := make([]IndexedAnySignature, 0, len(s.indices))
+	for _, index := range s.indices {
+		sig, err := s.signers[index].SignMessage(msg)
+		if err != nil {
+			return nil, fmt.Errorf("multi key signer: key %d failed to sign: %w", index, err)
+		}
+		anySig, ok := sig.(*AnySignature)
+		if !ok {
+			return nil, fmt.Errorf("multi key signer: key %d returned %T, expected *AnySignature", index, sig)
+		}
+		indexed = append(indexed, IndexedAnySignature{Index: index, Signature: anySig})
+	}
+	return NewMultiKeySignature(indexed)
+}
+
+// Sign signs msg and returns a MultiKey [AccountAuthenticator].
+//
+// Implements:
+//   - [Signer]
+func (s *MultiKeySigner) Sign(msg []byte) (*AccountAuthenticator, error) {
+	sig, err := s.SignMessage(msg)
+	if err != nil {
+		return nil, err
+	}
+	multiSig, ok := sig.(*MultiKeySignature)
+	if !ok {
+		return nil, errors.New("multi key signer: invalid signature type")
+	}
+	return &AccountAuthenticator{
+		Variant: AccountAuthenticatorMultiKey,
+		Auth:    &MultiKeyAuthenticator{PubKey: s.publicKey, Sig: multiSig},
+	}, nil
+}
+
+// SimulationAuthenticator returns a MultiKey [AccountAuthenticator] with empty signatures
+// from every held key, for transaction simulation.
+//
+// Implements:
+//   - [Signer]
+func (s *MultiKeySigner) SimulationAuthenticator() *AccountAuthenticator {
+	indexed := make([]IndexedAnySignature, 0, len(s.indices))
+	for _, index := range s.indices {
+		indexed = append(indexed, IndexedAnySignature{Index: index, Signature: s.signers[index].EmptySignature()})
+	}
+	sig, err := NewMultiKeySignature(indexed)
+	if err != nil {
+		return nil
+	}
+	return &AccountAuthenticator{
+		Variant: AccountAuthenticatorMultiKey,
+		Auth:    &MultiKeyAuthenticator{PubKey: s.publicKey, Sig: sig},
+	}
+}
+
+// AuthKey returns the MultiKey [AuthenticationKey], which is also the account address.
+//
+// Implements:
+//   - [Signer]
+func (s *MultiKeySigner) AuthKey() *AuthenticationKey {
+	return s.publicKey.AuthKey()
+}
+
+// PubKey returns the [*MultiKey] public key.
+//
+// Implements:
+//   - [Signer]
+func (s *MultiKeySigner) PubKey() PublicKey {
+	return s.publicKey
+}
+
+// endregion

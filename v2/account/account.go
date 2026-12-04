@@ -185,13 +185,13 @@ func NewSlhDsaSha2128s(rand ...io.Reader) (*Account, error) {
 // The account address is derived from the signer's authentication key.
 //
 // Returns an error if the signer is nil or, for the SDK's own signers
-// (SingleSigner, Ed25519PrivateKey), if its public key is nil or uninitialized
+// (SingleSigner, Ed25519PrivateKey, MultiKeySigner), if its public key is nil or uninitialized
 // (for example, a zero-value private key), instead of deriving an address that
 // no private key controls.
 //
-// Trust model: for the SDK's own signers (SingleSigner, Ed25519PrivateKey) the
-// authentication key is re-derived from the public key and nil / uninitialized
-// keys are rejected. Any other (custom) Signer implementation is trusted to
+// Trust model: for the SDK's own signers (SingleSigner, Ed25519PrivateKey,
+// MultiKeySigner) the authentication key is re-derived from the public key and
+// nil / uninitialized keys are rejected. Any other (custom) Signer implementation is trusted to
 // return its own correct authentication key: only a nil AuthKey() is rejected,
 // and the value is not checked against PubKey(). This keeps HSM / remote
 // signers and test stubs that only implement AuthKey() working.
@@ -217,7 +217,7 @@ func FromSigner(signer crypto.Signer) (*Account, error) {
 // return their own authentication key.
 func deriveSignerAuthKey(signer crypto.Signer) (*crypto.AuthenticationKey, error) {
 	switch signer.(type) {
-	case *crypto.SingleSigner, *crypto.Ed25519PrivateKey:
+	case *crypto.SingleSigner, *crypto.Ed25519PrivateKey, *crypto.MultiKeySigner:
 		if _, err := crypto.DeriveAuthenticationKey(signer.PubKey()); err != nil {
 			return nil, fmt.Errorf("invalid signer: %w", err)
 		}

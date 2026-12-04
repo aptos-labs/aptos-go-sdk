@@ -19,6 +19,7 @@ adheres to the format set out by [Keep a Changelog](https://keepachangelog.com/e
 - [`Fix`] `MultiKeySignature` bitmaps now BCS-encode as `aptos_bitvec::BitVec` (a plain `Vec<u8>`); v2 previously prefixed a `u16` bit count, so MultiKey authenticators could not be decoded on chain
 - [`Fix`] `transaction.TransferAPT` / `TransferCoins` passed the recipient as `[]byte`, which encodes as a 33-byte `vector<u8>` instead of a 32-byte `address` argument
 - [`Feature`] `transaction.Builder.BuildOffline(chainID, expirationTimestampSecs)` builds a `RawTransaction` without contacting a node (offline / cold signing)
+- [`Feature`] `MultiKeySigner` / `NewMultiKeySigner` sign for MultiKey accounts (e.g. 2-of-2 Ed25519 + SLH-DSA-SHA2-128s) and work with `account.FromSigner`; re-export `ToAnyPublicKey`, `NewMultiKeySignature` and `IndexedAnySignature` so MultiKey keys and signatures can be built through the public API
 
 # v2.3.0 (10/9/2026)
 
