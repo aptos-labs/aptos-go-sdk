@@ -21,6 +21,8 @@ adheres to the format set out by [Keep a Changelog](https://keepachangelog.com/e
 - [`Docs`] Document that SLH-DSA-SHA2-128s signing is slow (hundreds of milliseconds to seconds) and gated by on-chain feature flag 107; add MultiKey, tampered-signature, `AnySignature` golden-prefix and malformed-length SLH-DSA tests
 - [`Security`] BCS `DeserializeSequence` / `DeserializeSequenceWithFunction` no longer pre-allocate the untrusted declared element count (a 13-byte payload declaring 0xFFFFFFFF elements crashed the process with an out-of-memory fatal error); `ReadFixedBytes` checks the remaining input before allocating
 - [`Docs`] Document the `Signer.AuthKey` / `NewAccountFromSigner` trust model: custom `Signer` implementations are trusted to return their own authentication key (not cross-checked against `PubKey()`)
+- [`Fix`] `SignedTransaction.Verify` checked multi-agent and fee-payer transactions against the plain `RawTransaction` message and always failed; it now uses the `RawTransactionWithData` message and, like aptos-core, accepts sender / secondary signatures over either the fee payer or the zero address
+- [`Feature`] `NewMultiAgentRawTransactionWithData` / `NewFeePayerRawTransactionWithData` build multi-agent and sponsored transactions without a node
 
 # v1.14.0 (9/18/2026)
 

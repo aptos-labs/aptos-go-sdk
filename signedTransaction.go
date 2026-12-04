@@ -33,16 +33,66 @@ type SignedTransaction struct {
 	Authenticator *TransactionAuthenticator // The authenticator for a transaction (can't be be a standalone [crypto.AccountAuthenticator])
 }
 
-// Verify checks a signed transaction's signature
+// Verify checks a signed transaction's signatures against the message each signer
+// signed, following the on-chain rules: single-signer authenticators sign the
+// [RawTransaction], multi-agent and fee-payer authenticators sign the
+// [RawTransactionWithData]. For fee-payer transactions the sender and secondary
+// signers may sign over either the fee payer address or the zero address, while
+// the fee payer must sign over its own address.
 func (txn *SignedTransaction) Verify() error {
-	bytes, err := txn.Transaction.SigningMessage()
+	if txn.Transaction == nil || txn.Authenticator == nil || txn.Authenticator.Auth == nil {
+		return errors.New("signed transaction is incomplete")
+	}
+	switch auth := txn.Authenticator.Auth.(type) {
+	case *MultiAgentTransactionAuthenticator:
+		bytes, err := NewMultiAgentRawTransactionWithData(txn.Transaction, auth.SecondarySignerAddresses).SigningMessage()
+		if err != nil {
+			return err
+		}
+		if auth.Verify(bytes) {
+			return nil
+		}
+	case *FeePayerTransactionAuthenticator:
+		return verifyFeePayer(txn.Transaction, auth)
+	default:
+		bytes, err := txn.Transaction.SigningMessage()
+		if err != nil {
+			return err
+		}
+		if txn.Authenticator.Verify(bytes) {
+			return nil
+		}
+	}
+	return errors.New("signature is invalid")
+}
+
+// verifyFeePayer mirrors aptos-core TransactionAuthenticator::verify for FeePayer.
+func verifyFeePayer(rawTxn *RawTransaction, auth *FeePayerTransactionAuthenticator) error {
+	if auth.Sender == nil || auth.FeePayer == nil || auth.FeePayerAuthenticator == nil {
+		return errors.New("fee payer authenticator is incomplete")
+	}
+	withFeePayer, err := NewFeePayerRawTransactionWithData(rawTxn, *auth.FeePayer, auth.SecondarySignerAddresses).SigningMessage()
 	if err != nil {
 		return err
 	}
-	if txn.Authenticator.Verify(bytes) {
-		return nil
+	withZero, err := NewFeePayerRawTransactionWithData(rawTxn, AccountZero, auth.SecondarySignerAddresses).SigningMessage()
+	if err != nil {
+		return err
 	}
-	return errors.New("signature is invalid")
+	signers := make([]*crypto.AccountAuthenticator, 0, 1+len(auth.SecondarySigners))
+	signers = append(signers, auth.Sender)
+	for i := range auth.SecondarySigners {
+		signers = append(signers, &auth.SecondarySigners[i])
+	}
+	for _, signer := range signers {
+		if !signer.Verify(withZero) && !signer.Verify(withFeePayer) {
+			return errors.New("signature is invalid")
+		}
+	}
+	if !auth.FeePayerAuthenticator.Verify(withFeePayer) {
+		return errors.New("fee payer signature is invalid")
+	}
+	return nil
 }
 
 // TransactionPrefix is a cached hash prefix for taking transaction hashes

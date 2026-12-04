@@ -166,11 +166,42 @@ type RawTransactionWithDataImpl interface {
 	bcs.Struct
 }
 
-// TODO: make a function to make creating this easier
-
+// RawTransactionWithData is a [RawTransaction] together with the additional signer
+// addresses that multi-agent and fee-payer transactions sign over. Create one with
+// [NewMultiAgentRawTransactionWithData], [NewFeePayerRawTransactionWithData] or
+// [NodeClient.BuildTransactionMultiAgent].
 type RawTransactionWithData struct {
 	Variant RawTransactionWithDataVariant
 	Inner   RawTransactionWithDataImpl
+}
+
+// NewMultiAgentRawTransactionWithData wraps rawTxn for a multi-agent transaction with
+// the given secondary signer addresses, without contacting a node (e.g. for offline
+// signing).
+func NewMultiAgentRawTransactionWithData(rawTxn *RawTransaction, secondarySigners []AccountAddress) *RawTransactionWithData {
+	return &RawTransactionWithData{
+		Variant: MultiAgentRawTransactionWithDataVariant,
+		Inner: &MultiAgentRawTransactionWithData{
+			RawTxn:           rawTxn,
+			SecondarySigners: secondarySigners,
+		},
+	}
+}
+
+// NewFeePayerRawTransactionWithData wraps rawTxn for a fee-payer (sponsored) transaction
+// paid by feePayer, with optional secondary signer addresses, without contacting a node
+// (e.g. for offline signing). Sign it with [RawTransactionWithData.Sign] for the sender,
+// every secondary signer and the fee payer, then assemble it with
+// [RawTransactionWithData.ToFeePayerSignedTransaction].
+func NewFeePayerRawTransactionWithData(rawTxn *RawTransaction, feePayer AccountAddress, secondarySigners []AccountAddress) *RawTransactionWithData {
+	return &RawTransactionWithData{
+		Variant: MultiAgentWithFeePayerRawTransactionWithDataVariant,
+		Inner: &MultiAgentWithFeePayerRawTransactionWithData{
+			RawTxn:           rawTxn,
+			FeePayer:         &feePayer,
+			SecondarySigners: secondarySigners,
+		},
+	}
 }
 
 func (txn *RawTransactionWithData) SetFeePayer(
