@@ -5,6 +5,8 @@ adheres to the format set out by [Keep a Changelog](https://keepachangelog.com/e
 
 # Unreleased
 
+# v1.15.0 (12/4/2026)
+
 - [`Feature`] Add SLH-DSA-SHA2-128s (post-quantum, AIP-137) signature support to the v1 module, modeled on aptos-ts-sdk#802 and aligned with aptos-ts-sdk#1000, and align v2 to match
   - `crypto.SlhDsaSha2128sPrivateKey` / `SlhDsaSha2128sPublicKey` / `SlhDsaSha2128sSignature` (48-byte seed-triple private key, 32-byte public key, 7,856-byte signature) via `github.com/cloudflare/circl/sign/slhdsa`, with deterministic signing
   - `AnyPublicKey` variant 5 and `AnySignature` variant 4, usable with `SingleSigner`, `MultiKey`, multi-agent and fee-payer authenticators; address derived as the SingleKey auth key (including via `AuthenticationKey.FromPublicKey`)
@@ -25,6 +27,10 @@ adheres to the format set out by [Keep a Changelog](https://keepachangelog.com/e
 - [`Feature`] `NewMultiAgentRawTransactionWithData` / `NewFeePayerRawTransactionWithData` build multi-agent and sponsored transactions without a node
 - [`Feature`] `crypto.MultiKeySigner` / `crypto.NewMultiKeySigner` sign for MultiKey accounts (e.g. 2-of-2 Ed25519 + SLH-DSA-SHA2-128s) and work with `NewAccountFromSigner`
 - [`Test`] Add the aptos-core shared SLH-DSA-SHA2-128s signed-transaction vectors (single sender, fee payer, 2-of-2 Ed25519 + SLH-DSA MultiKey), checked byte-for-byte through the public API
+- [`Security`] Upgrade `golang.org/x/crypto` v0.57.0 → v0.59.0
+- [`Dependency`] Add `github.com/cloudflare/circl` v1.6.5 (for SLH-DSA-SHA2-128s)
+- [`Dependency`] Upgrade `github.com/cucumber/gherkin/go/v42` v42.0.0 → v42.0.1 and `github.com/cucumber/messages/go/v34` v34.2.0 → v34.2.1
+- [`Dependency`] Upgrade `github.com/spf13/pflag` v1.0.10 → v1.1.0, `github.com/hashicorp/go-uuid` v1.0.2 → v1.0.4, `go.yaml.in/yaml/v3` v3.0.5 → v3.0.6, and `golang.org/x/sys` v0.50.0
 
 # v1.14.0 (9/18/2026)
 
