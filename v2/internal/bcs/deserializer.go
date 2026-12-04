@@ -224,6 +224,12 @@ func (des *Deserializer) Uleb128() uint32 {
 		result |= uint64(b&0x7f) << shift
 
 		if b&0x80 == 0 {
+			// Only canonical encodings are accepted, matching the on-chain BCS
+			// decoder: the last byte must be non-zero unless it is the only byte.
+			if shift > 0 && b == 0 {
+				des.SetError(fmt.Errorf("%w: non-canonical encoding", ErrInvalidUleb128))
+				return 0
+			}
 			break
 		}
 

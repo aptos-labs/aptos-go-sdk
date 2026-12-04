@@ -2,6 +2,7 @@ package bcs
 
 import (
 	"math/big"
+	"runtime"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -2147,4 +2148,50 @@ func TestReadBoundedString(t *testing.T) {
 		result := des.ReadBoundedString(100)
 		assert.Empty(t, result)
 	})
+}
+
+func TestUleb128RejectsNonCanonical(t *testing.T) {
+	t.Parallel()
+	invalid := map[string][]byte{
+		"trailing zero (32)":        {0xa0, 0x00},
+		"trailing zero (0)":         {0x80, 0x00},
+		"trailing zeros (1)":        {0x81, 0x80, 0x00},
+		"overlong 6 bytes":          {0x80, 0x80, 0x80, 0x80, 0x80, 0x01},
+		"5th byte has continuation": {0xff, 0xff, 0xff, 0xff, 0x8f, 0x00},
+		"exceeds u32 max":           {0xff, 0xff, 0xff, 0xff, 0x10},
+	}
+	for name, input := range invalid {
+		des := NewDeserializer(input)
+		des.Uleb128()
+		require.Error(t, des.Error(), name)
+	}
+
+	valid := map[uint32][]byte{
+		0:          {0x00},
+		32:         {0x20},
+		128:        {0x80, 0x01},
+		7856:       {0xb0, 0x3d},
+		0xFFFFFFFF: {0xff, 0xff, 0xff, 0xff, 0x0f},
+	}
+	for want, input := range valid {
+		des := NewDeserializer(input)
+		got := des.Uleb128()
+		require.NoError(t, des.Error(), "input %x", input)
+		assert.Equal(t, want, got)
+		assert.Equal(t, 0, des.Remaining())
+	}
+}
+
+//nolint:paralleltest // measures process-wide allocations
+func TestReadBytesRejectsOversizedLengthBeforeAllocating(t *testing.T) {
+	input := []byte{0xff, 0xff, 0xff, 0xff, 0x0f}
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	func() {
+		des := NewDeserializer(input)
+		assert.Nil(t, des.ReadBytes())
+		assert.ErrorIs(t, des.Error(), ErrNotEnoughBytes)
+	}()
+	runtime.ReadMemStats(&after)
+	assert.Less(t, after.TotalAlloc-before.TotalAlloc, uint64(1<<20))
 }

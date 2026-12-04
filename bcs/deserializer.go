@@ -235,13 +235,16 @@ func (des *Deserializer) I256() big.Int {
 
 // Uleb128 deserializes a 32-bit integer from a variable length [Unsigned LEB128]
 //
+// Only canonical encodings are accepted, matching the on-chain BCS decoder: at most
+// 5 bytes, the last byte must be non-zero unless it is the only byte, and the value
+// must fit in a u32.
+//
 // [Unsigned LEB128]: https://en.wikipedia.org/wiki/LEB128#Unsigned_LEB128
 func (des *Deserializer) Uleb128() uint32 {
 	const maxU32 = uint64(0xFFFFFFFF)
 	var out uint64
-	shift := 0
 
-	for out < maxU32 {
+	for shift := 0; shift < 32; shift += 7 {
 		// Ensure we still have bytes to process
 		if des.pos >= len(des.source) {
 			des.setError("not enough bytes remaining to deserialize uleb128")
@@ -250,24 +253,27 @@ func (des *Deserializer) Uleb128() uint32 {
 
 		// Append the next byte
 		val := des.source[des.pos]
-		out |= uint64(val&0x7f) << shift
+		digit := val & 0x7f
+		out |= uint64(digit) << shift
 		des.pos++
 
-		// If at any point the highest bit is not set, there are no more bytes to read
-		if (val & 0x80) == 0 {
-			break
+		// If the highest bit is not set, this is the last byte
+		if digit == val {
+			if shift > 0 && digit == 0 {
+				des.setError("non-canonical uleb128 encoding: trailing zero byte")
+				return 0
+			}
+			if out > maxU32 {
+				des.setError("uleb128 is invalid as it goes higher than the max u32 value")
+				return 0
+			}
+			return uint32(out)
 		}
-
-		shift += 7
 	}
 
-	// If all bytes have 0x80, then we have an invalid uleb128
-	if out > maxU32 {
-		des.setError("uleb128 is invalid as it goes higher than the max u32 value")
-		return 0
-	}
-
-	return uint32(out)
+	// More than 5 bytes, or a 5th byte with the continuation bit set
+	des.setError("uleb128 is invalid as it goes higher than the max u32 value")
+	return 0
 }
 
 // ReadBytes reads bytes prefixed with a length
@@ -280,6 +286,45 @@ func (des *Deserializer) ReadBytes() []byte {
 	lengthInt, err := uleb128ToInt(length)
 	if err != nil {
 		des.setError("%s", err.Error())
+		return nil
+	}
+
+	// Check the declared length against the remaining input BEFORE allocating,
+	// so a tiny malicious payload cannot force a multi-GB allocation.
+	if lengthInt > des.Remaining() {
+		des.setError("not enough bytes remaining to deserialize bytes: need %d, have %d", lengthInt, des.Remaining())
+		return nil
+	}
+
+	dest := make([]byte, lengthInt)
+	des.readBytes("bytes", lengthInt, dest)
+	return dest
+}
+
+// ReadBoundedBytes reads bytes prefixed with a length, rejecting lengths outside
+// [minLen, maxLen] BEFORE allocating. Use it for fixed or bounded-size payloads
+// (keys, signatures) so wrong-length input is rejected without allocation.
+func (des *Deserializer) ReadBoundedBytes(minLen, maxLen int) []byte {
+	length := des.Uleb128()
+	if des.err != nil {
+		return nil
+	}
+
+	lengthInt, err := uleb128ToInt(length)
+	if err != nil {
+		des.setError("%s", err.Error())
+		return nil
+	}
+	if lengthInt < minLen {
+		des.setError("byte slice too short: %d < %d", lengthInt, minLen)
+		return nil
+	}
+	if lengthInt > maxLen {
+		des.setError("byte slice too large: %d > %d", lengthInt, maxLen)
+		return nil
+	}
+	if lengthInt > des.Remaining() {
+		des.setError("not enough bytes remaining to deserialize bytes: need %d, have %d", lengthInt, des.Remaining())
 		return nil
 	}
 
