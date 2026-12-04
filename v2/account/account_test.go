@@ -726,3 +726,169 @@ func TestAccount_String(t *testing.T) {
 		t.Errorf("String() format mismatch: expected %q, got %q", expected, str)
 	}
 }
+
+func TestNewSlhDsaSha2128s(t *testing.T) {
+	t.Parallel()
+	acc, err := NewSlhDsaSha2128s()
+	if err != nil {
+		t.Fatalf("NewSlhDsaSha2128s() error = %v", err)
+	}
+
+	authKey := acc.AuthKey()
+	addr := acc.Address()
+	if !bytes.Equal(addr[:], authKey[:]) {
+		t.Error("Address should equal AuthKey for new SLH-DSA account")
+	}
+
+	msg := []byte("slh-dsa test message")
+	auth, err := acc.Sign(msg)
+	if err != nil {
+		t.Fatalf("Sign() error = %v", err)
+	}
+	if auth.Variant != crypto.AccountAuthenticatorSingleSender {
+		t.Errorf("Expected variant %d (SingleSender), got %d", crypto.AccountAuthenticatorSingleSender, auth.Variant)
+	}
+	if !auth.Verify(msg) {
+		t.Error("SLH-DSA signature verification failed")
+	}
+	if auth.Verify([]byte("wrong message")) {
+		t.Error("SLH-DSA signature should not verify for wrong message")
+	}
+
+	simAuth := acc.SimulationAuthenticator()
+	if simAuth == nil {
+		t.Fatal("SimulationAuthenticator() returned nil")
+	}
+	if simAuth.Variant != crypto.AccountAuthenticatorSingleSender {
+		t.Errorf("Expected simulation variant %d (SingleSender), got %d", crypto.AccountAuthenticatorSingleSender, simAuth.Variant)
+	}
+	if got, want := len(simAuth.Signature().Bytes()), len(auth.Signature().Bytes()); got != want {
+		t.Errorf("Expected simulation signature BCS length %d, got %d", want, got)
+	}
+	simAnySig, ok := simAuth.Signature().(*crypto.AnySignature)
+	if !ok {
+		t.Fatalf("Expected simulation signature to be *crypto.AnySignature, got %T", simAuth.Signature())
+	}
+	if got := len(simAnySig.Signature.Bytes()); got != crypto.SlhDsaSignatureSize {
+		t.Errorf("Expected inner SLH-DSA simulation signature length %d, got %d", crypto.SlhDsaSignatureSize, got)
+	}
+	if simAuth.Verify(msg) {
+		t.Error("Simulation authenticator must not verify")
+	}
+}
+
+func TestNewSlhDsaSha2128sDeterministic(t *testing.T) {
+	t.Parallel()
+	seed := make([]byte, crypto.SlhDsaPrivateKeySize)
+	for i := range seed {
+		seed[i] = byte(i)
+	}
+
+	acc1, err := NewSlhDsaSha2128s(bytes.NewReader(seed))
+	if err != nil {
+		t.Fatalf("NewSlhDsaSha2128s() error = %v", err)
+	}
+	acc2, err := NewSlhDsaSha2128s(bytes.NewReader(seed))
+	if err != nil {
+		t.Fatalf("NewSlhDsaSha2128s() second call error = %v", err)
+	}
+	if acc1.Address() != acc2.Address() {
+		t.Error("Deterministic SLH-DSA accounts should have same address")
+	}
+
+	// Cross-SDK seed vector (0x00..0x2f) from aptos-ts-sdk#1000.
+	const wantAddr = "0x3b1d2b05c33c7769bc4728a66ef23ed5ac3f50a08166a6bbecf73cc2856b2b22"
+	if got := acc1.Address().String(); got != wantAddr {
+		t.Errorf("Deterministic SLH-DSA address = %s, want %s", got, wantAddr)
+	}
+
+	if _, err := NewSlhDsaSha2128s(bytes.NewReader([]byte{1, 2, 3})); err == nil {
+		t.Error("NewSlhDsaSha2128s() with insufficient reader should return an error")
+	}
+}
+
+func TestFromSlhDsaSha2128sPrivateKey(t *testing.T) {
+	t.Parallel()
+	seed := make([]byte, crypto.SlhDsaPrivateKeySize)
+	for i := range seed {
+		seed[i] = byte(i)
+	}
+
+	acc, err := FromSlhDsaSha2128sPrivateKey(seed)
+	if err != nil {
+		t.Fatalf("FromSlhDsaSha2128sPrivateKey() error = %v", err)
+	}
+	const wantAddr = "0x3b1d2b05c33c7769bc4728a66ef23ed5ac3f50a08166a6bbecf73cc2856b2b22"
+	if got := acc.Address().String(); got != wantAddr {
+		t.Errorf("Address = %s, want %s", got, wantAddr)
+	}
+
+	if _, err := FromSlhDsaSha2128sPrivateKey([]byte{1, 2, 3}); err == nil {
+		t.Error("Expected error for invalid SLH-DSA private key length")
+	}
+}
+
+func TestFromPrivateKeyHex_SlhDsaSha2128s(t *testing.T) {
+	t.Parallel()
+	const seedHex = "0x000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f"
+	const wantAddr = "0x3b1d2b05c33c7769bc4728a66ef23ed5ac3f50a08166a6bbecf73cc2856b2b22"
+
+	acc, err := FromPrivateKeyHex(seedHex)
+	if err != nil {
+		t.Fatalf("FromPrivateKeyHex() error = %v", err)
+	}
+	if got := acc.Address().String(); got != wantAddr {
+		t.Errorf("Address = %s, want %s", got, wantAddr)
+	}
+
+	msg := []byte("hello aptos")
+	auth, err := acc.Sign(msg)
+	if err != nil {
+		t.Fatalf("Sign() error = %v", err)
+	}
+	if !auth.Verify(msg) {
+		t.Error("Signature from hex-imported SLH-DSA account should verify")
+	}
+}
+
+func TestToAIP80_SlhDsaSha2128sRoundTrip(t *testing.T) {
+	t.Parallel()
+	const wantAIP80 = "slh-dsa-sha2-128s-priv-0x000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f"
+	const wantAddr = "0x3b1d2b05c33c7769bc4728a66ef23ed5ac3f50a08166a6bbecf73cc2856b2b22"
+
+	acc, err := FromAIP80(wantAIP80)
+	if err != nil {
+		t.Fatalf("FromAIP80() error = %v", err)
+	}
+	if got := acc.Address().String(); got != wantAddr {
+		t.Errorf("Address = %s, want %s", got, wantAddr)
+	}
+
+	aip80, err := acc.ToAIP80()
+	if err != nil {
+		t.Fatalf("ToAIP80() error = %v", err)
+	}
+	if aip80 != wantAIP80 {
+		t.Errorf("ToAIP80() = %q, want %q", aip80, wantAIP80)
+	}
+
+	// Random account round-trip.
+	randomAcc, err := NewSlhDsaSha2128s()
+	if err != nil {
+		t.Fatalf("NewSlhDsaSha2128s() error = %v", err)
+	}
+	exported, err := randomAcc.ToAIP80()
+	if err != nil {
+		t.Fatalf("ToAIP80() error = %v", err)
+	}
+	if !strings.HasPrefix(exported, "slh-dsa-sha2-128s-priv-") {
+		t.Errorf("expected slh-dsa-sha2-128s-priv- prefix, got %q", exported)
+	}
+	restored, err := FromAIP80(exported)
+	if err != nil {
+		t.Fatalf("FromAIP80() error = %v", err)
+	}
+	if restored.Address() != randomAcc.Address() {
+		t.Error("Address mismatch after SLH-DSA ToAIP80/FromAIP80 round trip")
+	}
+}

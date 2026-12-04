@@ -5,6 +5,11 @@ adheres to the format set out by [Keep a Changelog](https://keepachangelog.com/e
 
 # Unreleased
 
+- [`Feature`] Expose SLH-DSA-SHA2-128s (post-quantum, AIP-137) accounts and crypto types publicly in v2, aligned with aptos-ts-sdk#1000 (mnemonic key derivation is deferred until finalized)
+  - Public crypto re-exports in `aptos`: `SlhDsaPrivateKey`, `SlhDsaPublicKey`, `SlhDsaSignature`, `SlhDsaAuthenticator` (and `SlhDsaSha2128s*` aliases), `GenerateSlhDsaPrivateKey`, `GenerateSlhDsaSha2128sPrivateKey`, `NewSlhDsaSingleSigner`, and `AnyPublicKeyVariant*` / `AnySignatureVariant*` / `PrivateKeyVariant*` constants
+  - `account.NewSlhDsaSha2128s`, `account.FromSlhDsaSha2128sPrivateKey`, and SLH-DSA-SHA2-128s support in `account.FromAIP80` (`slh-dsa-sha2-128s-priv-0x...`) and `account.FromPrivateKeyHex`
+- [`Breaking`] Align internal SLH-DSA-SHA2-128s private key serialization to 48-byte seed triples (`SK.seed || SK.prf || PK.seed`, still accepting 64-byte full FIPS 205 secret keys on import) and AIP-80 prefix to `slh-dsa-sha2-128s-priv-` (previously 64-byte keys and `slhdsa-priv-` in `v2/internal/crypto`), and route `AuthenticationKey.FromPublicKey` through `AnyPublicKey` for SLH-DSA public keys
+
 # v2.3.0 (10/9/2026)
 
 - [`Fix`] Point `ans.TestnetRouterAddress` at the redeployed testnet ANS contract (`0xb1ae…ecf4`)

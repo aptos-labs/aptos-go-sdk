@@ -83,20 +83,57 @@ type (
 	Secp256k1Signature = crypto.Secp256k1Signature
 )
 
+// Re-export SLH-DSA-SHA2-128s (post-quantum, AIP-137) types.
+type (
+	// SlhDsaPrivateKey is an SLH-DSA-SHA2-128s private key (48-byte seed triple).
+	// Must be wrapped with SingleSigner for transaction signing.
+	SlhDsaPrivateKey = crypto.SlhDsaPrivateKey
+
+	// SlhDsaPublicKey is an SLH-DSA-SHA2-128s public key (32 bytes).
+	SlhDsaPublicKey = crypto.SlhDsaPublicKey
+
+	// SlhDsaSignature is an SLH-DSA-SHA2-128s signature (7,856 bytes).
+	SlhDsaSignature = crypto.SlhDsaSignature
+
+	// SlhDsaAuthenticator combines an SLH-DSA-SHA2-128s public key and signature.
+	SlhDsaAuthenticator = crypto.SlhDsaAuthenticator
+
+	// SlhDsaSha2128sPrivateKey is an alias for SlhDsaPrivateKey matching the v1 and TypeScript SDK names.
+	SlhDsaSha2128sPrivateKey = crypto.SlhDsaPrivateKey
+
+	// SlhDsaSha2128sPublicKey is an alias for SlhDsaPublicKey matching the v1 and TypeScript SDK names.
+	SlhDsaSha2128sPublicKey = crypto.SlhDsaPublicKey
+
+	// SlhDsaSha2128sSignature is an alias for SlhDsaSignature matching the v1 and TypeScript SDK names.
+	SlhDsaSha2128sSignature = crypto.SlhDsaSignature
+
+	// SlhDsaSha2128sAuthenticator is an alias for SlhDsaAuthenticator matching the v1 and TypeScript SDK names.
+	SlhDsaSha2128sAuthenticator = crypto.SlhDsaAuthenticator
+)
+
 // Re-export SingleKey types for unified key handling.
 type (
 	// SingleSigner wraps a MessageSigner for transaction signing.
-	// Use this to wrap Secp256k1 keys or any other MessageSigner.
+	// Use this to wrap Secp256k1, SLH-DSA-SHA2-128s, or any other MessageSigner.
 	SingleSigner = crypto.SingleSigner
 
 	// AnyPublicKey wraps different public key types for SingleKey scheme.
 	AnyPublicKey = crypto.AnyPublicKey
 
+	// AnyPublicKeyVariant identifies the public key variant inside AnyPublicKey.
+	AnyPublicKeyVariant = crypto.AnyPublicKeyVariant
+
 	// AnySignature wraps different signature types for SingleKey scheme.
 	AnySignature = crypto.AnySignature
 
+	// AnySignatureVariant identifies the signature variant inside AnySignature.
+	AnySignatureVariant = crypto.AnySignatureVariant
+
 	// SingleKeyAuthenticator combines an AnyPublicKey and AnySignature.
 	SingleKeyAuthenticator = crypto.SingleKeyAuthenticator
+
+	// PrivateKeyVariant identifies the private key type for AIP-80 formatting.
+	PrivateKeyVariant = crypto.PrivateKeyVariant
 )
 
 // Re-export MultiEd25519 types.
@@ -142,6 +179,41 @@ const (
 	ResourceAccountScheme = crypto.ResourceAccountScheme
 )
 
+// AnyPublicKey variant constants.
+const (
+	AnyPublicKeyVariantEd25519          = crypto.AnyPublicKeyVariantEd25519
+	AnyPublicKeyVariantSecp256k1        = crypto.AnyPublicKeyVariantSecp256k1
+	AnyPublicKeyVariantSecp256r1        = crypto.AnyPublicKeyVariantSecp256r1
+	AnyPublicKeyVariantKeyless          = crypto.AnyPublicKeyVariantKeyless
+	AnyPublicKeyVariantFederatedKeyless = crypto.AnyPublicKeyVariantFederatedKeyless
+	AnyPublicKeyVariantSlhDsaSha2_128s  = crypto.AnyPublicKeyVariantSlhDsaSha2_128s
+)
+
+// AnySignature variant constants.
+const (
+	AnySignatureVariantEd25519         = crypto.AnySignatureVariantEd25519
+	AnySignatureVariantSecp256k1       = crypto.AnySignatureVariantSecp256k1
+	AnySignatureVariantWebAuthn        = crypto.AnySignatureVariantWebAuthn
+	AnySignatureVariantKeyless         = crypto.AnySignatureVariantKeyless
+	AnySignatureVariantSlhDsaSha2_128s = crypto.AnySignatureVariantSlhDsaSha2_128s
+)
+
+// AIP-80 private key variant constants.
+const (
+	PrivateKeyVariantEd25519   = crypto.PrivateKeyVariantEd25519
+	PrivateKeyVariantSecp256k1 = crypto.PrivateKeyVariantSecp256k1
+	PrivateKeyVariantSecp256r1 = crypto.PrivateKeyVariantSecp256r1
+	PrivateKeyVariantSlhDsa    = crypto.PrivateKeyVariantSlhDsa
+)
+
+// SLH-DSA-SHA2-128s size constants.
+const (
+	SlhDsaPublicKeySize  = crypto.SlhDsaPublicKeySize
+	SlhDsaPrivateKeySize = crypto.SlhDsaPrivateKeySize
+	SlhDsaSecretKeySize  = crypto.SlhDsaSecretKeySize
+	SlhDsaSignatureSize  = crypto.SlhDsaSignatureSize
+)
+
 // Key generation functions.
 
 // GenerateEd25519PrivateKey generates a new random Ed25519 private key.
@@ -149,6 +221,15 @@ var GenerateEd25519PrivateKey = crypto.GenerateEd25519PrivateKey
 
 // GenerateSecp256k1Key generates a new random Secp256k1 private key.
 var GenerateSecp256k1Key = crypto.GenerateSecp256k1Key
+
+// GenerateSlhDsaPrivateKey generates a new random SLH-DSA-SHA2-128s private key.
+var GenerateSlhDsaPrivateKey = crypto.GenerateSlhDsaPrivateKey
+
+// GenerateSlhDsaSha2128sPrivateKey is an alias for GenerateSlhDsaPrivateKey.
+var GenerateSlhDsaSha2128sPrivateKey = crypto.GenerateSlhDsaPrivateKey
+
+// NewSlhDsaSingleSigner wraps an SLH-DSA-SHA2-128s private key in a SingleSigner.
+var NewSlhDsaSingleSigner = crypto.NewSlhDsaSingleSigner
 
 // ValidateMnemonic reports whether the mnemonic is a valid BIP-39 phrase.
 var ValidateMnemonic = crypto.ValidateMnemonic

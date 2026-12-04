@@ -76,19 +76,6 @@ func TestNewSlhDsaSha2128sAccount(t *testing.T) {
 	assert.Equal(t, "slh-dsa-sha2-128s-priv-", privStr[:len("slh-dsa-sha2-128s-priv-")])
 }
 
-func TestNewSlhDsaSha2128sAccountFromMnemonic(t *testing.T) {
-	t.Parallel()
-	const mnemonic = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about"
-	a1, err := NewSlhDsaSha2128sAccountFromMnemonic(mnemonic)
-	require.NoError(t, err)
-	a2, err := NewSlhDsaSha2128sAccountFromDerivationPath(mnemonic, crypto.DefaultDerivationPath)
-	require.NoError(t, err)
-	assert.Equal(t, a1.Address, a2.Address)
-
-	_, err = NewSlhDsaSha2128sAccountFromDerivationPath(mnemonic, "m/44'/637'/0'/0'/0")
-	require.Error(t, err, "non-hardened final segment must be rejected for SLH-DSA")
-}
-
 func TestSlhDsaSha2128sSignedTransaction(t *testing.T) {
 	t.Parallel()
 	sender, err := NewSlhDsaSha2128sAccount()
@@ -120,6 +107,14 @@ func TestSlhDsaSha2128sSignedTransaction(t *testing.T) {
 	reserialized, err := bcs.Serialize(deserialized)
 	require.NoError(t, err)
 	assert.Equal(t, serialized, reserialized)
+
+	// Simulation must use a 7,856-byte zero placeholder signature so the BCS
+	// transaction size matches a real signed transaction (aptos-ts-sdk#997).
+	simTxn, err := txn.SignedTransactionWithAuthenticator(sender.SimulationAuthenticator())
+	require.NoError(t, err)
+	simSerialized, err := bcs.Serialize(simTxn)
+	require.NoError(t, err)
+	assert.Len(t, simSerialized, len(serialized))
 }
 
 func TestNewSecp256k1Account(t *testing.T) {

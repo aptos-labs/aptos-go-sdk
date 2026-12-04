@@ -1127,6 +1127,58 @@ func TestSignedTransaction_BCSRoundTrip(t *testing.T) {
 	assert.Equal(t, signed.Transaction.SequenceNumber, signed2.Transaction.SequenceNumber)
 }
 
+func TestSignedTransaction_SlhDsaBCSAndSimulationSizeParity(t *testing.T) {
+	t.Parallel()
+	key, err := GenerateSlhDsaSha2128sPrivateKey()
+	require.NoError(t, err)
+	signer := NewSlhDsaSingleSigner(key)
+
+	var sender AccountAddress
+	copy(sender[:], signer.AuthKey()[:])
+
+	txn := &RawTransaction{
+		Sender:                     sender,
+		SequenceNumber:             1,
+		MaxGasAmount:               10000,
+		GasUnitPrice:               100,
+		ExpirationTimestampSeconds: 1700000000,
+		ChainID:                    4,
+		Payload: &EntryFunctionPayload{
+			Module:   ModuleID{Address: AccountOne, Name: "coin"},
+			Function: "transfer",
+			TypeArgs: nil,
+			Args:     []any{AccountTwo[:], uint64(1000)},
+		},
+	}
+
+	signed, err := SignTransaction(signer, txn)
+	require.NoError(t, err)
+	assert.IsType(t, &SingleSenderAuthenticator{}, signed.Authenticator)
+
+	signedBytes, err := bcs.Serialize(signed)
+	require.NoError(t, err)
+
+	decoded := &SignedTransaction{}
+	require.NoError(t, bcs.Deserialize(decoded, signedBytes))
+	reencoded, err := bcs.Serialize(decoded)
+	require.NoError(t, err)
+	assert.Equal(t, signedBytes, reencoded)
+
+	// Simulation must use a 7,856-byte zero placeholder signature so the BCS
+	// transaction size matches a real signed transaction (aptos-ts-sdk#997).
+	simAuth := SimulationAuthenticator(signer)
+	simAnySig, ok := simAuth.Signature().(*AnySignature)
+	require.True(t, ok)
+	assert.Len(t, simAnySig.Signature.Bytes(), SlhDsaSignatureSize)
+	simTxn := &SignedTransaction{
+		Transaction:   txn,
+		Authenticator: &SingleSenderAuthenticator{Sender: simAuth},
+	}
+	simBytes, err := bcs.Serialize(simTxn)
+	require.NoError(t, err)
+	assert.Len(t, simBytes, len(signedBytes))
+}
+
 func TestSingleSenderAuthenticator_UnmarshalBCS(t *testing.T) {
 	key, err := GenerateEd25519PrivateKey()
 	require.NoError(t, err)
