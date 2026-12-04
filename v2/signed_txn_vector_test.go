@@ -9,7 +9,6 @@ import (
 
 	aptos "github.com/aptos-labs/aptos-go-sdk/v2"
 	"github.com/aptos-labs/aptos-go-sdk/v2/account"
-	"github.com/aptos-labs/aptos-go-sdk/v2/internal/bcs"
 	"github.com/aptos-labs/aptos-go-sdk/v2/transaction"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -86,9 +85,10 @@ func vecHex(t *testing.T, s string) []byte {
 	return b
 }
 
-func bcsHex(t *testing.T, v bcs.Marshaler) string {
+// bcsHex hex-encodes a value's BCS bytes via its public Bytes method.
+func bcsHex(t *testing.T, v interface{ Bytes() ([]byte, error) }) string {
 	t.Helper()
-	b, err := bcs.Serialize(v)
+	b, err := v.Bytes()
 	require.NoError(t, err)
 	return hex.EncodeToString(b)
 }
@@ -160,10 +160,29 @@ func assertSignedTxn(t *testing.T, signed *aptos.SignedTransaction, msg []byte, 
 	require.NoError(t, err)
 	assert.Equal(t, c.CommittedHashHex, hash)
 
-	decoded := &aptos.SignedTransaction{}
-	require.NoError(t, bcs.Deserialize(decoded, vecHex(t, c.SignedTxnBcsHex)))
+	decoded, err := aptos.SignedTransactionFromBytes(vecHex(t, c.SignedTxnBcsHex))
+	require.NoError(t, err)
 	assert.True(t, decoded.Authenticator.Verify(msg))
 	assert.Equal(t, c.SignedTxnBcsHex, bcsHex(t, decoded))
+	assert.Equal(t, c.RawTxnBcsHex, bcsHex(t, decoded.Transaction))
+	decodedHash, err := decoded.Hash()
+	require.NoError(t, err)
+	assert.Equal(t, c.CommittedHashHex, decodedHash)
+
+	decodedRaw, err := aptos.RawTransactionFromBytes(vecHex(t, c.RawTxnBcsHex))
+	require.NoError(t, err)
+	assert.Equal(t, c.RawTxnBcsHex, bcsHex(t, decodedRaw))
+}
+
+// assertAccountAuthenticator checks an account authenticator's bytes and that
+// they parse back through the public API.
+func assertAccountAuthenticator(t *testing.T, want string, auth *aptos.AccountAuthenticator, msg []byte) {
+	t.Helper()
+	assert.Equal(t, want, bcsHex(t, auth))
+	decoded, err := aptos.AccountAuthenticatorFromBytes(vecHex(t, want))
+	require.NoError(t, err)
+	assert.True(t, decoded.Verify(msg))
+	assert.Equal(t, want, bcsHex(t, decoded))
 }
 
 func anyInnerSignatureHex(t *testing.T, sig aptos.Signature) string {
@@ -190,7 +209,7 @@ func TestSignedTxnVectors_SingleSender(t *testing.T) {
 	auth, ok := signed.Authenticator.(*aptos.SingleSenderAuthenticator)
 	require.True(t, ok)
 	assert.Equal(t, c.SenderSignatureHex, anyInnerSignatureHex(t, auth.Sender.Signature()))
-	assert.Equal(t, c.AccountAuthenticatorBcsHex, bcsHex(t, auth.Sender))
+	assertAccountAuthenticator(t, c.AccountAuthenticatorBcsHex, auth.Sender, msg)
 	assertSignedTxn(t, signed, msg, c)
 }
 
@@ -204,18 +223,26 @@ func TestSignedTxnVectors_FeePayer(t *testing.T) {
 
 	raw := vectorRawTxn(t, accounts.slh.Address(), c.Transaction)
 	assert.Equal(t, c.RawTxnBcsHex, bcsHex(t, raw))
-	msg, err := (&aptos.FeePayerTransaction{RawTxn: raw, FeePayer: feePayerAddress}).SigningMessage()
+	feePayerTxn := &aptos.FeePayerTransaction{RawTxn: raw, FeePayer: feePayerAddress}
+	msg, err := feePayerTxn.SigningMessage()
 	require.NoError(t, err)
 	assert.Equal(t, c.SigningMessageHex, hex.EncodeToString(msg))
+	// The signing message is prehash || BCS(RawTransactionWithData).
+	withData := hex.EncodeToString(aptos.RawTransactionWithDataPrehash()) + bcsHex(t, feePayerTxn)
+	assert.Equal(t, c.SigningMessageHex, withData)
+	parsedWithData, err := aptos.FeePayerTransactionFromBytes(msg[len(aptos.RawTransactionWithDataPrehash()):])
+	require.NoError(t, err)
+	assert.Equal(t, feePayerAddress, parsedWithData.FeePayer)
+	assert.Equal(t, c.RawTxnBcsHex, bcsHex(t, parsedWithData.RawTxn))
 
 	signed, err := aptos.SignFeePayerTransaction(accounts.slh, accounts.ed, raw, feePayerAddress, nil, nil)
 	require.NoError(t, err)
 	auth, ok := signed.Authenticator.(*aptos.FeePayerAuthenticator)
 	require.True(t, ok)
 	assert.Equal(t, c.SenderSignatureHex, anyInnerSignatureHex(t, auth.Sender.Signature()))
-	assert.Equal(t, c.SenderAuthenticatorBcsHex, bcsHex(t, auth.Sender))
+	assertAccountAuthenticator(t, c.SenderAuthenticatorBcsHex, auth.Sender, msg)
 	assert.Equal(t, c.FeePayerSignatureHex, hex.EncodeToString(auth.FeePayerAuth.Signature().Bytes()))
-	assert.Equal(t, c.FeePayerAuthenticatorBcsHex, bcsHex(t, auth.FeePayerAuth))
+	assertAccountAuthenticator(t, c.FeePayerAuthenticatorBcsHex, auth.FeePayerAuth, msg)
 	assertSignedTxn(t, signed, msg, c)
 }
 
@@ -227,7 +254,7 @@ func TestSignedTxnVectors_MultiKey(t *testing.T) {
 
 	multiKey, ok := accounts.multiKey.PubKey().(*aptos.MultiKey)
 	require.True(t, ok)
-	assert.Equal(t, c.MultiKeyBcsHex, bcsHex(t, multiKey))
+	assert.Equal(t, c.MultiKeyBcsHex, hex.EncodeToString(multiKey.Bytes()))
 	assert.Equal(t, c.AuthKeyHex, hex.EncodeToString(accounts.multiKey.AuthKey()[:]))
 
 	raw := vectorRawTxn(t, accounts.multiKey.Address(), c.Transaction)
@@ -246,6 +273,6 @@ func TestSignedTxnVectors_MultiKey(t *testing.T) {
 	assert.Equal(t, []uint8{0, 1}, sig.Bitmap.Indices())
 	assert.Equal(t, c.Ed25519SignatureHex, hex.EncodeToString(sig.Signatures[0].Signature.Bytes()))
 	assert.Equal(t, c.SlhDsaSignatureHex, hex.EncodeToString(sig.Signatures[1].Signature.Bytes()))
-	assert.Equal(t, c.AccountAuthenticatorBcsHex, bcsHex(t, auth.Sender))
+	assertAccountAuthenticator(t, c.AccountAuthenticatorBcsHex, auth.Sender, msg)
 	assertSignedTxn(t, signed, msg, c)
 }

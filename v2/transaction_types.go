@@ -123,6 +123,10 @@ func (txn *SignedTransaction) Hash() (string, error) {
 
 // MarshalBCS serializes a SignedTransaction to BCS bytes.
 func (txn *SignedTransaction) MarshalBCS(ser *bcs.Serializer) {
+	if txn.Transaction == nil {
+		ser.SetError(errors.New("nil raw transaction"))
+		return
+	}
 	txn.Transaction.MarshalBCS(ser)
 	if txn.Authenticator != nil {
 		txn.Authenticator.MarshalBCS(ser)
@@ -220,19 +224,13 @@ func deserializeEntryFunction(des *bcs.Deserializer) *EntryFunctionPayload {
 	ef.Function = des.ReadString()
 
 	// Type arguments
-	numTypeArgs := des.Uleb128()
-	ef.TypeArgs = make([]TypeTag, numTypeArgs)
-	for i := uint32(0); i < numTypeArgs; i++ {
-		ef.TypeArgs[i].UnmarshalBCS(des)
-	}
+	ef.TypeArgs = deserializeTypeTags(des)
 
 	// Arguments are stored as RawArg so a subsequent re-serialize emits
 	// the same bytes — see RawArg's doc for why []byte would be wrong.
-	numArgs := des.Uleb128()
-	ef.Args = make([]any, numArgs)
-	for i := uint32(0); i < numArgs; i++ {
-		ef.Args[i] = RawArg(des.ReadBytes())
-	}
+	ef.Args = bcs.DeserializeSequenceFunc(des, func(des *bcs.Deserializer) any {
+		return RawArg(des.ReadBytes())
+	})
 
 	return ef
 }
@@ -261,18 +259,10 @@ func deserializeScript(des *bcs.Deserializer) *ScriptPayload {
 	sp.Code = des.ReadBytes()
 
 	// Type arguments
-	numTypeArgs := des.Uleb128()
-	sp.TypeArgs = make([]TypeTag, numTypeArgs)
-	for i := uint32(0); i < numTypeArgs; i++ {
-		sp.TypeArgs[i].UnmarshalBCS(des)
-	}
+	sp.TypeArgs = deserializeTypeTags(des)
 
 	// Script arguments
-	numArgs := des.Uleb128()
-	sp.Args = make([]any, numArgs)
-	for i := uint32(0); i < numArgs; i++ {
-		sp.Args[i] = deserializeScriptArg(des)
-	}
+	sp.Args = bcs.DeserializeSequenceFunc(des, deserializeScriptArg)
 
 	return sp
 }
@@ -662,18 +652,8 @@ func (a *MultiAgentAuthenticator) deserializeInner(des *bcs.Deserializer) {
 	a.Sender = &AccountAuthenticator{}
 	a.Sender.UnmarshalBCS(des)
 
-	numAddresses := des.Uleb128()
-	a.SecondarySignerAddresses = make([]AccountAddress, numAddresses)
-	for i := uint32(0); i < numAddresses; i++ {
-		a.SecondarySignerAddresses[i].UnmarshalBCS(des)
-	}
-
-	numSigners := des.Uleb128()
-	a.SecondarySigners = make([]*AccountAuthenticator, numSigners)
-	for i := uint32(0); i < numSigners; i++ {
-		a.SecondarySigners[i] = &AccountAuthenticator{}
-		a.SecondarySigners[i].UnmarshalBCS(des)
-	}
+	a.SecondarySignerAddresses = deserializeAddresses(des)
+	a.SecondarySigners = deserializeAccountAuthenticators(des)
 }
 
 // FeePayerAuthenticator represents a fee payer (sponsored) transaction authenticator.
@@ -727,18 +707,8 @@ func (a *FeePayerAuthenticator) deserializeInner(des *bcs.Deserializer) {
 	a.Sender = &AccountAuthenticator{}
 	a.Sender.UnmarshalBCS(des)
 
-	numAddresses := des.Uleb128()
-	a.SecondarySignerAddresses = make([]AccountAddress, numAddresses)
-	for i := uint32(0); i < numAddresses; i++ {
-		a.SecondarySignerAddresses[i].UnmarshalBCS(des)
-	}
-
-	numSigners := des.Uleb128()
-	a.SecondarySigners = make([]*AccountAuthenticator, numSigners)
-	for i := uint32(0); i < numSigners; i++ {
-		a.SecondarySigners[i] = &AccountAuthenticator{}
-		a.SecondarySigners[i].UnmarshalBCS(des)
-	}
+	a.SecondarySignerAddresses = deserializeAddresses(des)
+	a.SecondarySigners = deserializeAccountAuthenticators(des)
 
 	a.FeePayerAddress.UnmarshalBCS(des)
 	a.FeePayerAuth = &AccountAuthenticator{}
@@ -753,6 +723,10 @@ type MultiAgentTransaction struct {
 
 // MarshalBCS serializes a MultiAgentTransaction.
 func (txn *MultiAgentTransaction) MarshalBCS(ser *bcs.Serializer) {
+	if txn.RawTxn == nil {
+		ser.SetError(errors.New("nil raw transaction"))
+		return
+	}
 	ser.U8(0) // MultiAgent variant
 	txn.RawTxn.MarshalBCS(ser)
 	ser.Uleb128(uint32(len(txn.SecondarySigners)))
@@ -783,6 +757,10 @@ type FeePayerTransaction struct {
 
 // MarshalBCS serializes a FeePayerTransaction.
 func (txn *FeePayerTransaction) MarshalBCS(ser *bcs.Serializer) {
+	if txn.RawTxn == nil {
+		ser.SetError(errors.New("nil raw transaction"))
+		return
+	}
 	ser.U8(1) // FeePayer variant
 	txn.RawTxn.MarshalBCS(ser)
 	ser.Uleb128(uint32(len(txn.SecondarySigners)))

@@ -233,6 +233,17 @@ des := bcs.NewDeserializer(data)
 val := des.U64()
 ```
 
+Note that `v2/internal/bcs` cannot be imported from outside the SDK module. To
+serialize or parse transactions (for example for offline signing), use the
+public byte API instead of v1's `bcs.Serialize` / `bcs.Deserialize`:
+
+```go
+wire, err := signed.Bytes()                           // *SignedTransaction -> []byte
+signed, err := aptos.SignedTransactionFromBytes(wire) // strict: rejects trailing / non-canonical bytes
+rawBytes, err := raw.Bytes()                          // also RawTransactionFromBytes
+authBytes, err := auth.Bytes()                        // also AccountAuthenticatorFromBytes
+```
+
 ## Transaction Building
 
 v2 provides functional options for transaction configuration.
