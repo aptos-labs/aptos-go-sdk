@@ -892,3 +892,23 @@ func TestToAIP80_SlhDsaSha2128sRoundTrip(t *testing.T) {
 		t.Error("Address mismatch after SLH-DSA ToAIP80/FromAIP80 round trip")
 	}
 }
+
+func TestFromSignerRejectsUninitializedKeys(t *testing.T) {
+	t.Parallel()
+	if _, err := FromSigner(crypto.NewSingleSigner(&crypto.SlhDsaPrivateKey{})); err == nil {
+		t.Error("FromSigner accepted a zero-value SLH-DSA key")
+	}
+
+	cleared, err := crypto.GenerateSlhDsaPrivateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cleared.Clear()
+	if _, err := FromSigner(crypto.NewSingleSigner(cleared)); err == nil {
+		t.Error("FromSigner accepted a cleared SLH-DSA key")
+	}
+
+	if _, err := FromSigner(nil); err == nil {
+		t.Error("FromSigner accepted a nil signer")
+	}
+}

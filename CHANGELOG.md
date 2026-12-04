@@ -11,6 +11,9 @@ adheres to the format set out by [Keep a Changelog](https://keepachangelog.com/e
   - `NewSlhDsaSha2128sAccount` for random SLH-DSA-SHA2-128s SingleKey accounts (mnemonic key derivation is deferred until finalized, matching aptos-ts-sdk#1000)
   - AIP-80 private-key format `slh-dsa-sha2-128s-priv-0x...` (`PrivateKeyVariantSlhDsaSha2128s`) in both v1 and v2
 - [`Fix`] Fix `MultiKeyBitmap.ContainsKey` so set bits other than bit 7 of each byte are reported correctly, harden `MultiKey.Verify` against out-of-bounds/mismatched bitmaps, and validate `MultiKey`/`MultiKeySignature`/`MultiKeyBitmap` BCS lengths in v1 and v2
+- [`Security`] BCS `ReadBytes` now checks the declared length against the remaining input before allocating (a 6-byte payload could previously force a 4 GB allocation); new `Deserializer.ReadBoundedBytes`, used for exact-length SLH-DSA public key / signature decoding
+- [`Breaking`] BCS `Uleb128` now rejects non-canonical encodings (e.g. `a0 00`) and encodings longer than 5 bytes, matching the on-chain BCS decoder
+- [`Fix`] Uninitialized (zero-value or cleared) keys no longer yield a bogus authentication key / address: `AuthenticationKey.FromPublicKey` and `AuthKey()` return the all-zero key instead of e.g. `sha3_256(0x02)`, `AnyPublicKey.Bytes()` returns nil on serialization failure, `NewAccountFromSigner` rejects such keys, and new `crypto.DeriveAuthenticationKey` returns an error for them
 - [`Docs`] Consolidate `CLAUDE.md` into `AGENTS.md`, now the single source of agent guidance for v1 and v2, and remove `CLAUDE.md`
 
 # v1.14.0 (9/18/2026)

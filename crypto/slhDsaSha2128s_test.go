@@ -653,3 +653,30 @@ func TestSlhDsaSha2128sAnySignatureGoldenPrefixAndTamper(t *testing.T) {
 		assert.False(t, pub.Verify(msg, tampered.ToAnySignature()), "tampered byte %d", idx)
 	}
 }
+
+func TestSlhDsaSha2128sUninitializedKeyHasNoBogusAuthKey(t *testing.T) {
+	t.Parallel()
+	zero := &AuthenticationKey{}
+	// sha3_256(0x02) is what an empty AnyPublicKey serialization used to hash to.
+	bogus := &AuthenticationKey{}
+	bogus.FromBytesAndScheme(nil, SingleKeyScheme)
+
+	zeroPub := &SlhDsaSha2128sPublicKey{}
+	anyPub := zeroPub.ToAnyPublicKey()
+	assert.Nil(t, anyPub.Bytes())
+	for _, pk := range []PublicKey{zeroPub, anyPub, (*SlhDsaSha2128sPublicKey)(nil), (*AnyPublicKey)(nil), &AnyPublicKey{}} {
+		_, err := DeriveAuthenticationKey(pk)
+		require.Error(t, err, "%T", pk)
+	}
+	assert.Equal(t, zero, zeroPub.AuthKey())
+	assert.Equal(t, zero, anyPub.AuthKey())
+	assert.NotEqual(t, bogus, anyPub.AuthKey())
+	assert.Equal(t, zero, NewSingleSigner(&SlhDsaSha2128sPrivateKey{}).AuthKey())
+
+	// Initialized keys derive the same key through both paths.
+	key := testSlhDsaPrivateKey(t)
+	derived, err := DeriveAuthenticationKey(key.PublicKey())
+	require.NoError(t, err)
+	assert.Equal(t, key.PublicKey().AuthKey(), derived)
+	assert.Equal(t, NewSingleSigner(key).AuthKey(), derived)
+}

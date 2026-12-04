@@ -231,8 +231,14 @@ func (key *AnyPublicKey) Scheme() uint8 {
 //
 // Implements:
 //   - [CryptoMaterial]
+//
+// Returns nil if the key cannot be serialized (for example, if its inner public
+// key is nil or uninitialized).
 func (key *AnyPublicKey) Bytes() []byte {
-	val, _ := bcs.Serialize(key)
+	val, err := bcs.Serialize(key)
+	if err != nil {
+		return nil
+	}
 	return val
 }
 

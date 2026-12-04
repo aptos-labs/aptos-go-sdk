@@ -3,6 +3,7 @@ package crypto
 import (
 	"errors"
 	"fmt"
+	"reflect"
 
 	"github.com/aptos-labs/aptos-go-sdk/bcs"
 	"github.com/aptos-labs/aptos-go-sdk/internal/util"
@@ -45,19 +46,68 @@ const AuthenticationKeyLength = 32
 //   - [bcs.Struct]
 type AuthenticationKey [AuthenticationKeyLength]byte
 
-// FromPublicKey for private / public key pairs, the [AuthenticationKey] is derived from the [PublicKey] directly
+// FromPublicKey for private / public key pairs, the [AuthenticationKey] is derived from the [PublicKey] directly.
+//
+// If the public key is nil, uninitialized (e.g. a zero-value key) or cannot be
+// serialized, the [AuthenticationKey] is set to all zeros rather than to a hash of
+// empty input. Use [DeriveAuthenticationKey] to get an error in that case instead.
 func (ak *AuthenticationKey) FromPublicKey(publicKey PublicKey) {
+	derived, err := DeriveAuthenticationKey(publicKey)
+	if err != nil {
+		*ak = AuthenticationKey{}
+		return
+	}
+	*ak = *derived
+}
+
+// DeriveAuthenticationKey derives the [AuthenticationKey] for a [PublicKey], returning
+// an error if the key is nil, uninitialized (e.g. a zero-value key) or cannot be
+// serialized, instead of silently producing an authentication key (and therefore
+// an account address) that no private key controls.
+func DeriveAuthenticationKey(publicKey PublicKey) (*AuthenticationKey, error) {
+	keyBytes, scheme, err := authKeyPreimage(publicKey)
+	if err != nil {
+		return nil, err
+	}
+	out := &AuthenticationKey{}
+	out.FromBytesAndScheme(keyBytes, scheme)
+	return out, nil
+}
+
+func isNilPublicKey(publicKey PublicKey) bool {
 	if publicKey == nil {
-		return
+		return true
 	}
-	if slh, ok := publicKey.(*SlhDsaSha2128sPublicKey); ok {
-		if !slh.isInitialized() {
-			return
+	v := reflect.ValueOf(publicKey)
+	return v.Kind() == reflect.Pointer && v.IsNil()
+}
+
+func authKeyPreimage(publicKey PublicKey) ([]byte, DeriveScheme, error) {
+	if isNilPublicKey(publicKey) {
+		return nil, 0, errors.New("cannot derive authentication key: public key is nil")
+	}
+	switch pk := publicKey.(type) {
+	case *SlhDsaSha2128sPublicKey:
+		if !pk.isInitialized() {
+			return nil, 0, errors.New("cannot derive authentication key: SLH-DSA-SHA2-128s public key is not initialized")
 		}
-		ak.FromPublicKey(slh.ToAnyPublicKey())
-		return
+		return authKeyPreimage(pk.ToAnyPublicKey())
+	case *AnyPublicKey:
+		if pk.PubKey == nil || len(pk.PubKey.Bytes()) == 0 {
+			return nil, 0, errors.New("cannot derive authentication key: AnyPublicKey inner public key is not initialized")
+		}
+		keyBytes, err := bcs.Serialize(pk)
+		if err != nil {
+			return nil, 0, fmt.Errorf("cannot derive authentication key: %w", err)
+		}
+		return keyBytes, pk.Scheme(), nil
+	default:
+		keyBytes := publicKey.Bytes()
+		if len(keyBytes) == 0 {
+			return nil, 0, fmt.Errorf("cannot derive authentication key: %T is not initialized", publicKey)
+		}
+		return keyBytes, publicKey.Scheme(), nil
 	}
-	ak.FromBytesAndScheme(publicKey.Bytes(), publicKey.Scheme())
 }
 
 // FromBytesAndScheme derives the [AuthenticationKey] directly from the SHA3-256 hash of the combined array

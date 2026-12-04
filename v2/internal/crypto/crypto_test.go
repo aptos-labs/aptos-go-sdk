@@ -2956,3 +2956,31 @@ func TestSecp256k1Signature_FromHex_RoundTrip(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, secpSig.Bytes(), sig2.Bytes())
 }
+
+func TestSlhDsaUninitializedKeyHasNoBogusAuthKey(t *testing.T) {
+	t.Parallel()
+	zero := &AuthenticationKey{}
+	bogus := &AuthenticationKey{}
+	bogus.FromBytesAndScheme(nil, SingleKeyScheme)
+
+	zeroPub := &SlhDsaPublicKey{}
+	anyPub := zeroPub.ToAnyPublicKey()
+	assert.Nil(t, anyPub.Bytes())
+	for _, pk := range []PublicKey{zeroPub, anyPub, (*SlhDsaPublicKey)(nil), (*AnyPublicKey)(nil), &AnyPublicKey{}} {
+		_, err := DeriveAuthenticationKey(pk)
+		require.Error(t, err, "%T", pk)
+	}
+	assert.Equal(t, zero, zeroPub.AuthKey())
+	assert.Equal(t, zero, anyPub.AuthKey())
+	assert.NotEqual(t, bogus, anyPub.AuthKey())
+	assert.Equal(t, zero, NewSingleSigner(&SlhDsaPrivateKey{}).AuthKey())
+
+	key, err := GenerateSlhDsaPrivateKey()
+	require.NoError(t, err)
+	pub, ok := key.VerifyingKey().(*SlhDsaPublicKey)
+	require.True(t, ok)
+	derived, err := DeriveAuthenticationKey(pub)
+	require.NoError(t, err)
+	assert.Equal(t, pub.AuthKey(), derived)
+	assert.Equal(t, NewSingleSigner(key).AuthKey(), derived)
+}

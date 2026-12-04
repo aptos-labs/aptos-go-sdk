@@ -231,6 +231,10 @@ var GenerateSlhDsaSha2128sPrivateKey = crypto.GenerateSlhDsaPrivateKey
 // NewSlhDsaSingleSigner wraps an SLH-DSA-SHA2-128s private key in a SingleSigner.
 var NewSlhDsaSingleSigner = crypto.NewSlhDsaSingleSigner
 
+// DeriveAuthenticationKey derives the AuthenticationKey for a PublicKey, returning
+// an error for nil or uninitialized keys instead of a meaningless key.
+var DeriveAuthenticationKey = crypto.DeriveAuthenticationKey
+
 // ValidateMnemonic reports whether the mnemonic is a valid BIP-39 phrase.
 var ValidateMnemonic = crypto.ValidateMnemonic
 
