@@ -24,6 +24,7 @@ adheres to the format set out by [Keep a Changelog](https://keepachangelog.com/e
 - [`Fix`] `SignedTransaction.Verify` checked multi-agent and fee-payer transactions against the plain `RawTransaction` message and always failed; it now uses the `RawTransactionWithData` message and, like aptos-core, accepts sender / secondary signatures over either the fee payer or the zero address
 - [`Feature`] `NewMultiAgentRawTransactionWithData` / `NewFeePayerRawTransactionWithData` build multi-agent and sponsored transactions without a node
 - [`Feature`] `crypto.MultiKeySigner` / `crypto.NewMultiKeySigner` sign for MultiKey accounts (e.g. 2-of-2 Ed25519 + SLH-DSA-SHA2-128s) and work with `NewAccountFromSigner`
+- [`Test`] Add the aptos-core shared SLH-DSA-SHA2-128s signed-transaction vectors (single sender, fee payer, 2-of-2 Ed25519 + SLH-DSA MultiKey), checked byte-for-byte through the public API
 
 # v1.14.0 (9/18/2026)
 
