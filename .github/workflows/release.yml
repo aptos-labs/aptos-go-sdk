@@ -1,7 +1,8 @@
 # Gated release workflow for aptos-go-sdk.
 #
-# Go modules are published to proxy.golang.org by pushing a semver git tag
-# (`vX.Y.Z` for v1 at repo root, `v2/vX.Y.Z` for the v2 module). Because
+# Go modules are published to proxy.golang.org by pushing a semver git tag at
+# the repo root (`v1.Y.Z` for v1, `v2.Y.Z` for the `v2/` major-version
+# subdirectory; proxy.golang.org ignores `v2/vX.Y.Z` tags). Because
 # proxy.golang.org caches tags permanently once requested, this workflow gates
 # tag creation behind the `go-release` GitHub Environment (wait timer +
 # required reviewer approval).
@@ -82,14 +83,15 @@ jobs:
               echo "::error::Module v2 requires major version 2 (got $VERSION)"
               exit 1
             fi
-            TAG="v2/v${VERSION}"
           else
             if [[ "$MAJOR" != "0" && "$MAJOR" != "1" ]]; then
               echo "::error::Module v1 requires major version 0 or 1 (got $VERSION)"
               exit 1
             fi
-            TAG="v${VERSION}"
           fi
+          # Both root v1 and the v2/ major-version subdirectory use root-level
+          # vX.Y.Z tags so proxy.golang.org resolves module .../v2@v2.X.Y.
+          TAG="v${VERSION}"
 
           git fetch --no-tags origin main
           COMMIT_SHA="$(git rev-parse HEAD)"
@@ -126,6 +128,9 @@ jobs:
           set -euo pipefail
           if [[ "$MODULE" == "v2" ]]; then
             cd v2
+            go run github.com/aptos-labs/confidential-asset-bindings/bindings/go/aptosconfidential/tools/download
+            export CGO_ENABLED=1
+            export CGO_LDFLAGS="-L$(pwd)/native/x86_64-unknown-linux-gnu"
           fi
           go vet ./...
           go test -short ./...
