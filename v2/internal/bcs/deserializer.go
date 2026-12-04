@@ -15,6 +15,17 @@ func uleb128ToInt(length uint32) (int, error) {
 	return int(length), nil
 }
 
+// boundedCapacity returns the initial capacity to use for a sequence whose
+// element count was read from untrusted input. Every BCS-encoded Move value is
+// at least one byte, so a sequence can never legitimately hold more elements
+// than there are remaining input bytes; capping the pre-allocation there stops
+// a tiny payload declaring ~4 billion elements from forcing a huge allocation.
+// Slices grow incrementally beyond this cap if elements genuinely consume no
+// input.
+func boundedCapacity(declared, remaining int) int {
+	return max(0, min(declared, remaining))
+}
+
 // Deserializer reads BCS-encoded data from a buffer.
 type Deserializer struct {
 	source []byte
@@ -337,7 +348,7 @@ func (des *Deserializer) ReadFixedBytes(length int) []byte {
 	if des.err != nil {
 		return nil
 	}
-	if des.pos+length > len(des.source) {
+	if length < 0 || length > des.Remaining() {
 		des.SetError(fmt.Errorf("%w: %d bytes", ErrNotEnoughBytes, length))
 		return nil
 	}
@@ -392,13 +403,14 @@ func DeserializeSequence[T Unmarshaler](des *Deserializer, newItem func() T) []T
 		return nil
 	}
 
-	result := make([]T, lengthInt)
+	result := make([]T, 0, boundedCapacity(lengthInt, des.Remaining()))
 	for i := 0; i < lengthInt; i++ {
-		result[i] = newItem()
-		result[i].UnmarshalBCS(des)
+		item := newItem()
+		item.UnmarshalBCS(des)
 		if des.err != nil {
 			return nil
 		}
+		result = append(result, item)
 	}
 	return result
 }
@@ -420,12 +432,13 @@ func DeserializeSequenceFunc[T any](des *Deserializer, deserialize func(*Deseria
 		return nil
 	}
 
-	result := make([]T, lengthInt)
+	result := make([]T, 0, boundedCapacity(lengthInt, des.Remaining()))
 	for i := 0; i < lengthInt; i++ {
-		result[i] = deserialize(des)
+		item := deserialize(des)
 		if des.err != nil {
 			return nil
 		}
+		result = append(result, item)
 	}
 	return result
 }

@@ -339,7 +339,14 @@ func (des *Deserializer) ReadString() string {
 }
 
 // ReadFixedBytes reads bytes not-prefixed with a length
+//
+// The length is checked against the remaining input BEFORE allocating, so a
+// length taken from untrusted input cannot force a huge allocation.
 func (des *Deserializer) ReadFixedBytes(length int) []byte {
+	if length < 0 || length > des.Remaining() {
+		des.setError("not enough bytes remaining to deserialize fixedBytes: need %d, have %d", length, des.Remaining())
+		return nil
+	}
 	out := make([]byte, length)
 	des.ReadFixedBytesInto(out)
 	return out
@@ -404,9 +411,14 @@ func DeserializeSequenceWithFunction[T any](des *Deserializer, deserialize func(
 		return nil
 	}
 
-	out := make([]T, lengthInt)
+	// The declared length is untrusted: never pre-allocate more elements than
+	// there are remaining input bytes (every BCS-encoded Move value is at least
+	// one byte), and grow incrementally beyond that.
+	out := make([]T, 0, min(lengthInt, des.Remaining()))
 	for i := range lengthInt {
-		deserialize(des, &out[i])
+		var item T
+		deserialize(des, &item)
+		out = append(out, item)
 
 		if des.Error() != nil {
 			des.setError("could not deserialize sequence[%d] member of %w", i, des.Error())

@@ -852,3 +852,64 @@ func Test_ReadBoundedBytes(t *testing.T) {
 	assert.Nil(t, des.ReadBoundedBytes(0, 10))
 	require.Error(t, des.Error())
 }
+
+// allocDuring returns the bytes allocated process-wide while f runs.
+func allocDuring(f func()) uint64 {
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	f()
+	runtime.ReadMemStats(&after)
+	return after.TotalAlloc - before.TotalAlloc
+}
+
+type seqItem struct{ v uint64 }
+
+func (s *seqItem) UnmarshalBCS(des *Deserializer) { s.v = des.U64() }
+
+//nolint:paralleltest // measures process-wide allocations
+func Test_DeserializeSequenceRejectsHugeLengthBeforeAllocating(t *testing.T) {
+	// Declared length 0xFFFFFFFF followed by a single element: the old code
+	// pre-allocated ~4 billion elements (32+ GB) before reading anything.
+	input := []byte{0xff, 0xff, 0xff, 0xff, 0x0f, 1, 0, 0, 0, 0, 0, 0, 0}
+
+	allocated := allocDuring(func() {
+		des := NewDeserializer(input)
+		assert.Nil(t, DeserializeSequence[seqItem](des))
+		assert.Error(t, des.Error())
+	})
+	assert.Less(t, allocated, uint64(1<<20))
+
+	allocated = allocDuring(func() {
+		des := NewDeserializer(input)
+		out := DeserializeSequenceWithFunction(des, func(des *Deserializer, out *[64]byte) {
+			des.ReadFixedBytesInto(out[:])
+		})
+		assert.Nil(t, out)
+		assert.Error(t, des.Error())
+	})
+	assert.Less(t, allocated, uint64(1<<20))
+
+	// Valid sequences still decode.
+	des := NewDeserializer([]byte{0x02, 1, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0})
+	out := DeserializeSequence[seqItem](des)
+	require.NoError(t, des.Error())
+	assert.Equal(t, []seqItem{{1}, {2}}, out)
+	des = NewDeserializer([]byte{0x00})
+	out = DeserializeSequence[seqItem](des)
+	require.NoError(t, des.Error())
+	assert.Empty(t, out)
+}
+
+//nolint:paralleltest // measures process-wide allocations
+func Test_ReadFixedBytesRejectsOversizedLengthBeforeAllocating(t *testing.T) {
+	allocated := allocDuring(func() {
+		des := NewDeserializer([]byte{0x01, 0x02})
+		assert.Nil(t, des.ReadFixedBytes(0xFFFFFFFF))
+		assert.Error(t, des.Error())
+	})
+	assert.Less(t, allocated, uint64(1<<20))
+
+	des := NewDeserializer([]byte{0x01})
+	assert.Nil(t, des.ReadFixedBytes(-1))
+	require.Error(t, des.Error())
+}

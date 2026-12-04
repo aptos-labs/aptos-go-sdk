@@ -2195,3 +2195,74 @@ func TestReadBytesRejectsOversizedLengthBeforeAllocating(t *testing.T) {
 	runtime.ReadMemStats(&after)
 	assert.Less(t, after.TotalAlloc-before.TotalAlloc, uint64(1<<20))
 }
+
+// allocDuring returns the bytes allocated process-wide while f runs.
+func allocDuring(f func()) uint64 {
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	f()
+	runtime.ReadMemStats(&after)
+	return after.TotalAlloc - before.TotalAlloc
+}
+
+type seqItem struct{ v uint64 }
+
+func (s *seqItem) MarshalBCS(ser *Serializer)     { ser.U64(s.v) }
+func (s *seqItem) UnmarshalBCS(des *Deserializer) { s.v = des.U64() }
+
+//nolint:paralleltest // measures process-wide allocations
+func TestDeserializeSequenceRejectsHugeLengthBeforeAllocating(t *testing.T) {
+	// Declared length 0xFFFFFFFF followed by a single element: the old code
+	// pre-allocated ~4 billion elements before reading anything.
+	input := []byte{0xff, 0xff, 0xff, 0xff, 0x0f, 1, 0, 0, 0, 0, 0, 0, 0}
+
+	allocated := allocDuring(func() {
+		des := NewDeserializer(input)
+		assert.Nil(t, DeserializeSequence(des, func() *seqItem { return &seqItem{} }))
+		assert.ErrorIs(t, des.Error(), ErrNotEnoughBytes)
+	})
+	assert.Less(t, allocated, uint64(1<<20))
+
+	allocated = allocDuring(func() {
+		des := NewDeserializer(input)
+		assert.Nil(t, DeserializeSequenceFunc(des, func(des *Deserializer) [64]byte {
+			var b [64]byte
+			des.ReadFixedBytesInto(b[:])
+			return b
+		}))
+		assert.ErrorIs(t, des.Error(), ErrNotEnoughBytes)
+	})
+	assert.Less(t, allocated, uint64(1<<20))
+
+	allocated = allocDuring(func() {
+		var out struct{ Items [][64]byte }
+		require.Error(t, Unmarshal(input, &out))
+		assert.Nil(t, out.Items)
+	})
+	assert.Less(t, allocated, uint64(1<<20))
+
+	// Valid sequences still decode.
+	valid := []byte{0x02, 1, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0}
+	des := NewDeserializer(valid)
+	items := DeserializeSequence(des, func() *seqItem { return &seqItem{} })
+	require.NoError(t, des.Error())
+	require.Len(t, items, 2)
+	assert.Equal(t, uint64(1), items[0].v)
+	assert.Equal(t, uint64(2), items[1].v)
+
+	des = NewDeserializer(valid)
+	nums := DeserializeSequenceFunc(des, func(des *Deserializer) uint64 { return des.U64() })
+	require.NoError(t, des.Error())
+	assert.Equal(t, []uint64{1, 2}, nums)
+
+	var out struct{ Items []uint64 }
+	require.NoError(t, Unmarshal(valid, &out))
+	assert.Equal(t, []uint64{1, 2}, out.Items)
+}
+
+//nolint:paralleltest // measures process-wide allocations
+func TestReadFixedBytesRejectsInvalidLength(t *testing.T) {
+	des := NewDeserializer([]byte{0x01})
+	assert.Nil(t, des.ReadFixedBytes(-1))
+	require.ErrorIs(t, des.Error(), ErrNotEnoughBytes)
+}
