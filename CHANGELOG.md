@@ -18,6 +18,7 @@ adheres to the format set out by [Keep a Changelog](https://keepachangelog.com/e
 - [`Security`] `Ed25519PrivateKey` and `SlhDsaSha2128sPrivateKey` now implement `GoString` / `fmt.Formatter`, so every formatting verb (including `%#v`) prints the redacted form instead of the seed bytes
 - [`Security`] SLH-DSA-SHA2-128s private keys wipe transient secret-key copies (`MarshalBinary` output, parsed hex buffers) after use
 - [`Breaking`] `SingleSigner` no longer silently labels unknown signer types as Ed25519: the key variant is taken from the SDK private key type or, for custom `MessageSigner`s, from their `VerifyingKey` type (Ed25519 / Secp256k1 / SLH-DSA); otherwise `SignMessage` / `Sign` return an error, `PubKey` returns nil, `SimulationAuthenticator` returns nil, and `SignatureVariant` / `EmptySignature` panic (matching v2)
+- [`Docs`] Document that SLH-DSA-SHA2-128s signing is slow (hundreds of milliseconds to seconds) and gated by on-chain feature flag 107; add MultiKey, tampered-signature, `AnySignature` golden-prefix and malformed-length SLH-DSA tests
 
 # v1.14.0 (9/18/2026)
 

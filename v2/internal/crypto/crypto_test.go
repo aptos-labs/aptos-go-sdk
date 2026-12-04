@@ -3059,3 +3059,124 @@ func TestSlhDsaPrivateKey_ConcurrentClearAndSign(t *testing.T) {
 	wg.Wait()
 	assert.Equal(t, seed, key.Bytes())
 }
+
+// testSlhDsaSeedTriple is the 48-byte seed triple 0x00..0x2f shared with v1 and the TS SDK.
+func testSlhDsaSeedTriple(t *testing.T) *SlhDsaPrivateKey {
+	t.Helper()
+	seed := make([]byte, SlhDsaPrivateKeySize)
+	for i := range seed {
+		seed[i] = byte(i)
+	}
+	key := &SlhDsaPrivateKey{}
+	require.NoError(t, key.FromBytes(seed))
+	return key
+}
+
+func TestSlhDsa_MultiKeyWithEd25519(t *testing.T) {
+	t.Parallel()
+	slhKey := testSlhDsaSeedTriple(t)
+	edKey, err := GenerateEd25519PrivateKey()
+	require.NoError(t, err)
+
+	slhSigner := NewSingleSigner(slhKey)
+	slhAny, ok := slhSigner.PubKey().(*AnyPublicKey)
+	require.True(t, ok)
+	assert.Equal(t, AnyPublicKeyVariantSlhDsaSha2_128s, slhAny.Variant)
+	edAny, ok := NewSingleSigner(edKey).PubKey().(*AnyPublicKey)
+	require.True(t, ok)
+
+	multi := &MultiKey{PubKeys: []*AnyPublicKey{edAny, slhAny}, SignaturesRequired: 1}
+	msg := []byte("multikey slh test")
+	sig, err := slhSigner.SignMessage(msg)
+	require.NoError(t, err)
+	anySig, ok := sig.(*AnySignature)
+	require.True(t, ok)
+	multiSig, err := NewMultiKeySignature(2, []IndexedAnySignature{{Index: 1, Signature: anySig}})
+	require.NoError(t, err)
+	assert.True(t, multi.Verify(msg, multiSig))
+	assert.False(t, multi.Verify([]byte("wrong"), multiSig))
+
+	// The SLH-DSA signature must not verify at the Ed25519 slot.
+	wrongSlot, err := NewMultiKeySignature(2, []IndexedAnySignature{{Index: 0, Signature: anySig}})
+	require.NoError(t, err)
+	assert.False(t, multi.Verify(msg, wrongSlot))
+
+	// BCS round-trips of the MultiKey, signature and authenticator preserve SLH-DSA.
+	multiBytes, err := bcs.Serialize(multi)
+	require.NoError(t, err)
+	multi2 := &MultiKey{}
+	require.NoError(t, bcs.Deserialize(multi2, multiBytes))
+	sigBytes, err := bcs.Serialize(multiSig)
+	require.NoError(t, err)
+	multiSig2 := &MultiKeySignature{}
+	require.NoError(t, bcs.Deserialize(multiSig2, sigBytes))
+	assert.True(t, multi2.Verify(msg, multiSig2))
+
+	auth := &AccountAuthenticator{
+		Variant: AccountAuthenticatorMultiKey,
+		Auth:    &MultiKeyAuthenticator{PubKey: multi, Sig: multiSig},
+	}
+	assert.True(t, auth.Verify(msg))
+	authBytes, err := bcs.Serialize(auth)
+	require.NoError(t, err)
+	auth2 := &AccountAuthenticator{}
+	require.NoError(t, bcs.Deserialize(auth2, authBytes))
+	assert.True(t, auth2.Verify(msg))
+
+	// MultiKey auth key uses scheme 0x03 and differs from either single-key address.
+	assert.NotEqual(t, slhSigner.AuthKey(), multi.AuthKey())
+}
+
+func TestSlhDsa_AnySignatureGoldenPrefixAndTamper(t *testing.T) {
+	t.Parallel()
+	key := testSlhDsaSeedTriple(t)
+	signer := NewSingleSigner(key)
+	msg := []byte("hello aptos")
+	sig, err := signer.SignMessage(msg)
+	require.NoError(t, err)
+	anySig, ok := sig.(*AnySignature)
+	require.True(t, ok)
+
+	// BCS(AnySignature::SlhDsa_Sha2_128s) = variant 4 || ULEB128(7856) = 0xb0 0x3d || sig.
+	sigBytes, err := bcs.Serialize(anySig)
+	require.NoError(t, err)
+	require.Len(t, sigBytes, 3+SlhDsaSignatureSize)
+	assert.Equal(t, []byte{0x04, 0xb0, 0x3d}, sigBytes[:3])
+
+	pub := signer.PubKey()
+	require.True(t, pub.Verify(msg, anySig))
+	for _, idx := range []int{0, SlhDsaSignatureSize / 2, SlhDsaSignatureSize - 1} {
+		tampered := &SlhDsaSignature{}
+		require.NoError(t, tampered.FromBytes(anySig.Signature.Bytes()))
+		tampered.Inner[idx] ^= 0x01
+		assert.False(t, pub.Verify(msg, tampered.ToAnySignature()), "tampered byte %d", idx)
+	}
+}
+
+func TestSlhDsa_MalformedBCSRejected(t *testing.T) {
+	t.Parallel()
+	// Oversized length prefixes must fail fast without allocating.
+	require.Error(t, bcs.Deserialize(&AnySignature{}, []byte{0x04, 0xff, 0xff, 0xff, 0xff, 0x0f}))
+	require.Error(t, bcs.Deserialize(&AnyPublicKey{}, []byte{0x05, 0xff, 0xff, 0xff, 0xff, 0x0f}))
+	// Non-canonical length prefix (0xa0 0x00 == 32).
+	nonCanonical := append([]byte{0x05, 0xa0, 0x00}, make([]byte, SlhDsaPublicKeySize)...)
+	require.Error(t, bcs.Deserialize(&AnyPublicKey{}, nonCanonical))
+	// Canonical encoding of the same key is accepted.
+	canonical := append([]byte{0x05, 0x20}, make([]byte, SlhDsaPublicKeySize)...)
+	require.NoError(t, bcs.Deserialize(&AnyPublicKey{}, canonical))
+
+	for _, n := range []int{SlhDsaSignatureSize - 1, SlhDsaSignatureSize + 1} {
+		ser := &bcs.Serializer{}
+		ser.WriteBytes(make([]byte, n))
+		des := bcs.NewDeserializer(ser.ToBytes())
+		(&SlhDsaSignature{}).UnmarshalBCS(des)
+		require.Error(t, des.Error(), "signature length %d", n)
+	}
+	for _, n := range []int{SlhDsaPublicKeySize - 1, SlhDsaPublicKeySize + 1} {
+		ser := &bcs.Serializer{}
+		ser.WriteBytes(make([]byte, n))
+		des := bcs.NewDeserializer(ser.ToBytes())
+		(&SlhDsaPublicKey{}).UnmarshalBCS(des)
+		require.Error(t, des.Error(), "public key length %d", n)
+	}
+}

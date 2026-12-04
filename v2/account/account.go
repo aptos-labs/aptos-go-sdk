@@ -168,6 +168,10 @@ func NewEd25519SingleKey(rand ...io.Reader) (*Account, error) {
 // SLH-DSA-SHA2-128s (post-quantum, AIP-137) key using the SingleKeyScheme.
 //
 // An optional io.Reader can be provided for deterministic key generation.
+//
+// SLH-DSA-SHA2-128s signing is slow (roughly hundreds of milliseconds to seconds
+// per signature) and is only accepted on networks with on-chain feature flag 107
+// (SLH_DSA_SHA2_128S_SIGNATURE) enabled.
 func NewSlhDsaSha2128s(rand ...io.Reader) (*Account, error) {
 	key, err := crypto.GenerateSlhDsaPrivateKey(rand...)
 	if err != nil {

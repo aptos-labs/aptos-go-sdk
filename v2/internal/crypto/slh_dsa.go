@@ -35,6 +35,12 @@ const (
 //
 // Note: SlhDsaPrivateKey must be wrapped with [SingleSigner] to implement [Signer].
 //
+// Performance and availability: SLH-DSA-SHA2-128s signing is slow (roughly
+// hundreds of milliseconds to a few seconds per signature, depending on the
+// hardware) and signatures are 7,856 bytes, so avoid it on latency-sensitive
+// paths. On-chain use is gated by the SLH_DSA_SHA2_128S_SIGNATURE feature flag
+// (107); transactions are rejected on networks where it is not enabled.
+//
 // SlhDsaPrivateKey is safe for concurrent use through its methods: signing and
 // reads take a read lock, while [SlhDsaPrivateKey.FromBytes] and
 // [SlhDsaPrivateKey.Clear] take the write lock. Inner must not be mutated
@@ -107,7 +113,8 @@ func zeroSlhDsaPrivateKey(k *slhdsa.PrivateKey) {
 
 // SignMessage signs a message and returns the raw signature.
 //
-// Uses deterministic signing for reproducible signatures.
+// Uses deterministic signing for reproducible signatures. Signing is slow
+// (roughly hundreds of milliseconds to seconds); see [SlhDsaPrivateKey].
 //
 // Implements [MessageSigner].
 func (key *SlhDsaPrivateKey) SignMessage(msg []byte) (Signature, error) {

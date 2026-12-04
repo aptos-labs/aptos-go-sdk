@@ -45,6 +45,12 @@ const (
 // Its serialized form ([SlhDsaSha2128sPrivateKey.Bytes]) is the 48-byte
 // SK seed || PRF seed || PK seed triple used by the TypeScript SDK.
 //
+// Performance and availability: SLH-DSA-SHA2-128s signing is slow (roughly
+// hundreds of milliseconds to a few seconds per signature, depending on the
+// hardware) and signatures are 7,856 bytes, so avoid it on latency-sensitive
+// paths. On-chain use is gated by the SLH_DSA_SHA2_128S_SIGNATURE feature flag
+// (107); transactions are rejected on networks where it is not enabled.
+//
 // Implements:
 //   - [MessageSigner]
 //   - [CryptoMaterial]
@@ -128,7 +134,8 @@ func zeroSlhDsaPrivateKey(k *slhdsa.PrivateKey) {
 
 // SignMessage signs a message and returns the raw [SlhDsaSha2128sSignature].
 // Signing is deterministic (FIPS 205 deterministic variant), so the same key
-// and message always produce the same signature.
+// and message always produce the same signature. Signing is slow (roughly
+// hundreds of milliseconds to seconds); see [SlhDsaSha2128sPrivateKey].
 //
 // Implements:
 //   - [MessageSigner]

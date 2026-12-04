@@ -97,6 +97,10 @@ func NewSecp256k1Account() (*Account, error) {
 
 // NewSlhDsaSha2128sAccount creates an account with a new random SLH-DSA-SHA2-128s
 // (post-quantum, AIP-137) private key, wrapped as a SingleKey signer.
+//
+// SLH-DSA-SHA2-128s signing is slow (roughly hundreds of milliseconds to seconds
+// per signature) and is only accepted on networks with on-chain feature flag 107
+// (SLH_DSA_SHA2_128S_SIGNATURE) enabled.
 func NewSlhDsaSha2128sAccount() (*Account, error) {
 	privateKey, err := crypto.GenerateSlhDsaSha2128sPrivateKey()
 	if err != nil {

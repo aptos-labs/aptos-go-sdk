@@ -13,6 +13,7 @@ adheres to the format set out by [Keep a Changelog](https://keepachangelog.com/e
 - [`Fix`] Uninitialized (zero-value or cleared) keys no longer yield an address: `account.FromSigner` rejects them, and new `aptos.DeriveAuthenticationKey` returns an error for them (`AuthKey()` still returns the all-zero key, now consistently with v1)
 - [`Security`] `Ed25519PrivateKey` and `SlhDsaPrivateKey` now implement `GoString` / `fmt.Formatter`, so every formatting verb (including `%#v`) prints the redacted form instead of the seed bytes
 - [`Security`] `SlhDsaPrivateKey` now guards its key material with a mutex (like `Ed25519PrivateKey`), so `Clear` / `FromBytes` are race-free against `SignMessage` / `Bytes`, and wipes transient secret-key copies after use
+- [`Docs`] Document that SLH-DSA-SHA2-128s signing is slow (hundreds of milliseconds to seconds) and gated by on-chain feature flag 107; add MultiKey, tampered-signature, `AnySignature` golden-prefix and malformed-length SLH-DSA tests
 
 # v2.3.0 (10/9/2026)
 
