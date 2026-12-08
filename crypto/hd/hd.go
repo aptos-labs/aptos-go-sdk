@@ -1,5 +1,5 @@
-// Package hd implements BIP-39 mnemonic handling and SLIP-0010 Ed25519 key derivation
-// for Aptos hierarchical deterministic wallets.
+// Package hd implements BIP-39 mnemonic handling and SLIP-0010 key derivation
+// (Ed25519 and SLH-DSA-SHA2-128s) for Aptos hierarchical deterministic wallets.
 package hd
 
 import (
@@ -26,9 +26,23 @@ const (
 
 	// DefaultDerivationPath is the standard Petra-style Aptos Ed25519 derivation path.
 	DefaultDerivationPath = "m/44'/637'/0'/0'/0'"
+
+	// Slip10SlhDsaSha2128sSeed is the SLH-DSA-SHA2-128s SLIP-0010 HMAC key ("curve"
+	// parameter), matching the TypeScript SDK (aptos-ts-sdk#802, #1003).
+	//
+	// Note: This is not standardized but is described in AIP-137.
+	Slip10SlhDsaSha2128sSeed = "SLH-DSA-SHA2-128s seed"
+
+	// SlhDsaSha2128sPrivateKeyLength is the serialized SLH-DSA-SHA2-128s private-key
+	// length: SK seed (16) || PRF seed (16) || PK seed (16). The PK root (the remaining
+	// 16 bytes of the FIPS 205 secret key) is derived from these and not stored.
+	SlhDsaSha2128sPrivateKeyLength = 48
 )
 
-var aptosHardenedPathRegex = regexp.MustCompile(`^m/44'/637'/[0-9]+'/[0-9]+'/[0-9]+'?$`)
+var (
+	aptosHardenedPathRegex       = regexp.MustCompile(`^m/44'/637'/[0-9]+'/[0-9]+'/[0-9]+'?$`)
+	slhDsaAptosHardenedPathRegex = regexp.MustCompile(`^m/44'/637'/[0-9]+'/[0-9]+'/[0-9]+'$`)
+)
 
 // NormalizeMnemonic trims whitespace, lowercases each word, and joins with single spaces.
 func NormalizeMnemonic(mnemonic string) string {
@@ -118,6 +132,93 @@ func ckdPriv(parent derivedKeys, index uint32) derivedKeys {
 	copy(data[1+len(parent.key):], indexBytes)
 
 	return deriveKey(parent.chainCode, data)
+}
+
+// IsValidSlhDsaHardenedPath reports whether path matches the strict Aptos
+// BIP-44 hardened path format m/44'/637'/{account}'/{change}'/{address}' with
+// every segment hardened and within [0, HardenedOffset). SLH-DSA has no key
+// homomorphism, so only hardened derivation is supported.
+func IsValidSlhDsaHardenedPath(path string) bool {
+	if !slhDsaAptosHardenedPathRegex.MatchString(path) {
+		return false
+	}
+	for _, part := range strings.Split(path, "/")[1:] {
+		if _, err := parseSegment(strings.TrimSuffix(part, "'")); err != nil {
+			return false
+		}
+	}
+	return true
+}
+
+func parseRawHardenedPath(path string) ([]uint32, error) {
+	if path == "m" {
+		return nil, nil
+	}
+	if !strings.HasPrefix(path, "m/") {
+		return nil, fmt.Errorf("invalid SLH-DSA hardened derivation path: %q", path)
+	}
+	parts := strings.Split(path, "/")[1:]
+	segments := make([]uint32, len(parts))
+	for i, part := range parts {
+		if len(part) < 2 || !strings.HasSuffix(part, "'") {
+			return nil, fmt.Errorf("invalid SLH-DSA hardened derivation path: %q", path)
+		}
+		seg, err := parseSegment(strings.TrimSuffix(part, "'"))
+		if err != nil {
+			return nil, fmt.Errorf("invalid SLH-DSA hardened derivation path: %q: %w", path, err)
+		}
+		segments[i] = seg
+	}
+	return segments, nil
+}
+
+func parseSegment(cleaned string) (uint32, error) {
+	if cleaned == "" {
+		return 0, errors.New("empty path segment")
+	}
+	var value uint64
+	for _, ch := range cleaned {
+		if ch < '0' || ch > '9' {
+			return 0, fmt.Errorf("invalid path segment %q", cleaned)
+		}
+		value = value*10 + uint64(ch-'0')
+		if value >= HardenedOffset {
+			return 0, fmt.Errorf("path segment out of range: %q", cleaned)
+		}
+	}
+	return uint32(value), nil
+}
+
+// deriveSlhDsaSha2128sRaw performs SLIP-0010 derivation with the custom
+// "SLH-DSA-SHA2-128s seed" HMAC key for any fully hardened path (including "m").
+// Exported callers should use [DeriveSlhDsaSha2128sPrivateKey], which enforces
+// the Aptos m/44'/637'/a'/c'/i' path format.
+func deriveSlhDsaSha2128sRaw(path string, seed []byte) ([]byte, error) {
+	segments, err := parseRawHardenedPath(path)
+	if err != nil {
+		return nil, err
+	}
+	current := deriveKey([]byte(Slip10SlhDsaSha2128sSeed), seed)
+	for _, segment := range segments {
+		current = ckdPriv(current, segment+HardenedOffset)
+	}
+	threeSeeds := make([]byte, 0, SlhDsaSha2128sPrivateKeyLength)
+	threeSeeds = append(threeSeeds, current.key...)
+	// See AIP-137 (https://github.com/aptos-foundation/AIPs/blob/main/aips/aip-137-post-quantum-aptos-accounts-via-slh-dsa-sha2-128s.md#support-for-slip-0010-hd-wallets) for why it is okay to rely partially on the chain code here.
+	threeSeeds = append(threeSeeds, current.chainCode[:16]...)
+	return threeSeeds, nil
+}
+
+// DeriveSlhDsaSha2128sPrivateKey derives the 48-byte SLH-DSA-SHA2-128s private
+// key (three 16-byte seeds) from a BIP-39 seed and a strict Aptos BIP-44
+// hardened path (m/44'/637'/a'/c'/i'): SLIP-0010 with the custom
+// "SLH-DSA-SHA2-128s seed" HMAC key, then
+// threeSeeds = derivedKey (32 bytes) || derivedChainCode[0:16].
+func DeriveSlhDsaSha2128sPrivateKey(path string, seed []byte) ([]byte, error) {
+	if !IsValidSlhDsaHardenedPath(path) {
+		return nil, fmt.Errorf("invalid Aptos SLH-DSA hardened derivation path: %q", path)
+	}
+	return deriveSlhDsaSha2128sRaw(path, seed)
 }
 
 // DeriveEd25519PrivateKey derives a 32-byte Ed25519 seed from a BIP-39 seed and hardened path.

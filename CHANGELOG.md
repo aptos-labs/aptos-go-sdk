@@ -5,6 +5,10 @@ adheres to the format set out by [Keep a Changelog](https://keepachangelog.com/e
 
 # Unreleased
 
+- [`Feature`] Restore SLIP-0010/BIP-44 mnemonic key derivation for SLH-DSA-SHA2-128s post-quantum accounts, matching aptos-ts-sdk#1003
+  - `NewSlhDsaSha2128sAccountFromMnemonic`, `NewSlhDsaSha2128sAccountFromDerivationPath`, and `crypto.SlhDsaSha2128sPrivateKeyFromDerivationPath`
+  - `hd.DeriveSlhDsaSha2128sPrivateKey`, `hd.IsValidSlhDsaHardenedPath`, `hd.Slip10SlhDsaSha2128sSeed` (`"SLH-DSA-SHA2-128s seed"`), and strict 5-segment hardened Aptos path validation (`m/44'/637'/a'/c'/i'`)
+
 # v1.15.0 (12/4/2026)
 
 - [`Feature`] Add SLH-DSA-SHA2-128s (post-quantum, AIP-137) signature support to the v1 module, modeled on aptos-ts-sdk#802 and aligned with aptos-ts-sdk#1000, and align v2 to match

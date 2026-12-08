@@ -1665,6 +1665,15 @@ func TestSlhDsaCrossSDKVectors(t *testing.T) {
 			AuthKeyHex         string `json:"auth_key_hex"`
 			Address            string `json:"address"`
 		} `json:"seed_vector"`
+		MnemonicVector struct {
+			Mnemonic           string `json:"mnemonic"`
+			Path               string `json:"path"`
+			SeedHex            string `json:"seed_hex"`
+			PublicKeyHex       string `json:"public_key_hex"`
+			BCSAnyPublicKeyHex string `json:"bcs_any_public_key_hex"`
+			AuthKeyHex         string `json:"auth_key_hex"`
+			Address            string `json:"address"`
+		} `json:"mnemonic_vector"`
 		SignatureVector struct {
 			SeedHex                      string `json:"seed_hex"`
 			PublicKeyHex                 string `json:"public_key_hex"`
@@ -1707,6 +1716,20 @@ func TestSlhDsaCrossSDKVectors(t *testing.T) {
 	assert.Equal(t, fixture.SeedVector.AuthKeyHex, hex.EncodeToString(authKey.Bytes()))
 	assert.Equal(t, fixture.SeedVector.Address, authKey.ToHex())
 	assert.Equal(t, authKey, NewSlhDsaSingleSigner(priv).AuthKey())
+
+	// Mnemonic vector: mnemonic + m/44'/637'/0'/0'/0' -> seed -> public key -> BCS(AnyPublicKey) -> auth key / address.
+	mPriv, err := SlhDsaPrivateKeyFromDerivationPath(fixture.MnemonicVector.Mnemonic, fixture.MnemonicVector.Path, "")
+	require.NoError(t, err)
+	assert.Equal(t, fixture.MnemonicVector.SeedHex, hex.EncodeToString(mPriv.Bytes()))
+	mPub, ok := mPriv.VerifyingKey().(*SlhDsaPublicKey)
+	require.True(t, ok)
+	assert.Equal(t, fixture.MnemonicVector.PublicKeyHex, hex.EncodeToString(mPub.Bytes()))
+	mAnyPubBCS, err := bcs.Serialize(mPub.ToAnyPublicKey())
+	require.NoError(t, err)
+	assert.Equal(t, fixture.MnemonicVector.BCSAnyPublicKeyHex, hex.EncodeToString(mAnyPubBCS))
+	mAuthKey := mPub.AuthKey()
+	assert.Equal(t, fixture.MnemonicVector.AuthKeyHex, hex.EncodeToString(mAuthKey.Bytes()))
+	assert.Equal(t, fixture.MnemonicVector.Address, mAuthKey.ToHex())
 
 	msgBytes, err := hex.DecodeString(fixture.SignatureVector.MessageHex)
 	require.NoError(t, err)

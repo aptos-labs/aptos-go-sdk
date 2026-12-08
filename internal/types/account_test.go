@@ -316,6 +316,48 @@ func TestGenerateSlhDsaSha2128sAccount(t *testing.T) {
 	assert.Contains(t, privStr, "slh-dsa-sha2-128s-priv-0x")
 }
 
+func TestNewSlhDsaSha2128sAccountFromMnemonic(t *testing.T) {
+	t.Parallel()
+	const mnemonic = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about"
+	account, err := NewSlhDsaSha2128sAccountFromMnemonic(mnemonic)
+	require.NoError(t, err)
+
+	byPath, err := NewSlhDsaSha2128sAccountFromDerivationPath(mnemonic, crypto.DefaultDerivationPath)
+	require.NoError(t, err)
+	assert.Equal(t, byPath.Address, account.Address)
+
+	custom, err := NewSlhDsaSha2128sAccountFromMnemonic(mnemonic, "m/44'/637'/1'/0'/0'")
+	require.NoError(t, err)
+	assert.NotEqual(t, account.Address, custom.Address)
+
+	output, err := custom.Sign([]byte{0x12, 0x34})
+	require.NoError(t, err)
+	assert.True(t, output.Auth.Verify([]byte{0x12, 0x34}))
+
+	// Cross-SDK mnemonic vector matching aptos-ts-sdk#1003.
+	const tsMnemonic = "shoot island position soft burden budget tooth cruel issue economy destroy above"
+	const wantAddr = "0x4d089392ed14c4f0636ea625c114ea40318fc0df6e7a52a489d783b7acd6a589"
+	tsAccount, err := NewSlhDsaSha2128sAccountFromMnemonic(tsMnemonic)
+	require.NoError(t, err)
+	assert.Equal(t, wantAddr, tsAccount.Address.StringLong())
+}
+
+func TestNewSlhDsaSha2128sAccountFromMnemonicErrors(t *testing.T) {
+	t.Parallel()
+	const mnemonic = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about"
+	_, err := NewSlhDsaSha2128sAccountFromMnemonic(mnemonic, crypto.DefaultDerivationPath, "m/44'/637'/1'/0'/0'")
+	require.Error(t, err, "multiple paths must be rejected")
+
+	_, err = NewSlhDsaSha2128sAccountFromMnemonic("not a valid mnemonic phrase")
+	require.Error(t, err, "invalid mnemonic must be rejected")
+
+	_, err = NewSlhDsaSha2128sAccountFromDerivationPath(mnemonic, "m/44'/637'/0'/0'/0")
+	require.Error(t, err, "non-hardened path must be rejected for SLH-DSA")
+
+	_, err = NewSlhDsaSha2128sAccountFromDerivationPath("not a valid mnemonic phrase", crypto.DefaultDerivationPath)
+	require.Error(t, err)
+}
+
 func TestNewAccountFromSignerRejectsUninitializedKeys(t *testing.T) {
 	t.Parallel()
 	_, err := NewAccountFromSigner(crypto.NewSingleSigner(&crypto.SlhDsaSha2128sPrivateKey{}))

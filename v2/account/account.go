@@ -333,6 +333,34 @@ func FromDerivationPath(mnemonic, path string, cfg ...*DerivationConfig) (*Accou
 	return FromSigner(key)
 }
 
+// FromSlhDsaSha2128sMnemonic creates an SLH-DSA-SHA2-128s (post-quantum, AIP-137)
+// SingleKey account from a BIP-39 mnemonic using the default Aptos derivation path
+// (m/44'/637'/0'/0'/0').
+func FromSlhDsaSha2128sMnemonic(mnemonic string, cfg ...*DerivationConfig) (*Account, error) {
+	return FromSlhDsaSha2128sDerivationPath(mnemonic, DefaultDerivationPath, cfg...)
+}
+
+// FromSlhDsaSha2128sDerivationPath creates an SLH-DSA-SHA2-128s (post-quantum, AIP-137)
+// SingleKey account from a BIP-39 mnemonic and a strict Aptos BIP-44 hardened path
+// (m/44'/637'/a'/c'/i'). SLH-DSA-SHA2-128s accounts always use the SingleKey
+// authentication scheme; only DerivationConfig.Passphrase applies.
+func FromSlhDsaSha2128sDerivationPath(mnemonic, path string, cfg ...*DerivationConfig) (*Account, error) {
+	if len(cfg) > 1 {
+		return nil, errors.New("only one DerivationConfig may be provided")
+	}
+
+	var config DerivationConfig
+	if len(cfg) > 0 && cfg[0] != nil {
+		config = *cfg[0]
+	}
+
+	key, err := crypto.SlhDsaPrivateKeyFromDerivationPath(mnemonic, path, config.Passphrase)
+	if err != nil {
+		return nil, fmt.Errorf("failed to derive SLH-DSA-SHA2-128s account from mnemonic: %w", err)
+	}
+	return FromSigner(crypto.NewSingleSigner(key))
+}
+
 // FromAIP80 creates an account from an AIP-80 formatted private key string.
 // AIP-80 format: "ed25519-priv-...", "secp256k1-priv-...", or "slh-dsa-sha2-128s-priv-..."
 func FromAIP80(aip80Key string) (*Account, error) {

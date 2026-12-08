@@ -1,6 +1,7 @@
 package aptos
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/aptos-labs/aptos-go-sdk/bcs"
@@ -74,6 +75,61 @@ func TestNewSlhDsaSha2128sAccount(t *testing.T) {
 	require.NoError(t, err)
 	assert.Greater(t, len(privStr), len("slh-dsa-sha2-128s-priv-0x"))
 	assert.Equal(t, "slh-dsa-sha2-128s-priv-", privStr[:len("slh-dsa-sha2-128s-priv-")])
+}
+
+func TestNewSlhDsaSha2128sAccountFromMnemonic(t *testing.T) {
+	t.Parallel()
+	const mnemonic = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about"
+	a1, err := NewSlhDsaSha2128sAccountFromMnemonic(mnemonic)
+	require.NoError(t, err)
+	a2, err := NewSlhDsaSha2128sAccountFromDerivationPath(mnemonic, crypto.DefaultDerivationPath)
+	require.NoError(t, err)
+	assert.Equal(t, a1.Address, a2.Address)
+
+	_, err = NewSlhDsaSha2128sAccountFromDerivationPath(mnemonic, "m/44'/637'/0'/0'/0")
+	require.Error(t, err, "non-hardened final segment must be rejected for SLH-DSA")
+
+	// Cross-SDK mnemonic vector matching aptos-ts-sdk#1003.
+	const tsMnemonic = "shoot island position soft burden budget tooth cruel issue economy destroy above"
+	const wantAddr = "0x4d089392ed14c4f0636ea625c114ea40318fc0df6e7a52a489d783b7acd6a589"
+	derived, err := NewSlhDsaSha2128sAccountFromMnemonic(tsMnemonic)
+	require.NoError(t, err)
+	assert.Equal(t, wantAddr, derived.Address.StringLong())
+
+	derivedByPath, err := NewSlhDsaSha2128sAccountFromDerivationPath(tsMnemonic, crypto.DefaultDerivationPath)
+	require.NoError(t, err)
+	assert.Equal(t, wantAddr, derivedByPath.Address.StringLong())
+
+	// Whitespace and casing normalization must produce the same address.
+	messy := "  " + strings.ReplaceAll(strings.ToUpper(tsMnemonic), " ", "   \t\n  ") + "  "
+	normalized, err := NewSlhDsaSha2128sAccountFromMnemonic(messy)
+	require.NoError(t, err)
+	assert.Equal(t, wantAddr, normalized.Address.StringLong())
+
+	// BIP-39 English wordlist & checksum validation must reject bad mnemonics without leaking phrase words.
+	invalidMnemonics := []struct {
+		name     string
+		mnemonic string
+	}{
+		{"invalid checksum (12 valid English words)", "shoot island position soft burden budget tooth cruel issue economy destroy abandon"},
+		{"unknown word", "shoot island position soft burden budget tooth cruel issue economy destroy notaword"},
+		{"wrong word count (11 words)", "shoot island position soft burden budget tooth cruel issue economy destroy"},
+		{"empty input", ""},
+		{"whitespace-only input", "   \t\n  "},
+	}
+	for _, tc := range invalidMnemonics {
+		_, err := NewSlhDsaSha2128sAccountFromMnemonic(tc.mnemonic)
+		require.Error(t, err, tc.name)
+		for _, leaked := range []string{"shoot", "island", "abandon", "notaword"} {
+			assert.NotContains(t, err.Error(), leaked, "%s: error must not leak mnemonic word", tc.name)
+		}
+
+		_, err = NewSlhDsaSha2128sAccountFromDerivationPath(tc.mnemonic, crypto.DefaultDerivationPath)
+		require.Error(t, err, tc.name)
+		for _, leaked := range []string{"shoot", "island", "abandon", "notaword"} {
+			assert.NotContains(t, err.Error(), leaked, "%s: error must not leak mnemonic word", tc.name)
+		}
+	}
 }
 
 func TestSlhDsaSha2128sSignedTransaction(t *testing.T) {

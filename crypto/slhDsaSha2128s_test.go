@@ -14,6 +14,7 @@ import (
 	"unsafe"
 
 	"github.com/aptos-labs/aptos-go-sdk/bcs"
+	"github.com/aptos-labs/aptos-go-sdk/crypto/hd"
 	"github.com/aptos-labs/aptos-go-sdk/internal/util"
 	"github.com/cloudflare/circl/sign/slhdsa"
 	"github.com/stretchr/testify/assert"
@@ -255,6 +256,25 @@ func TestSlhDsaSha2128sAuthenticator(t *testing.T) {
 	auth2 := &SlhDsaSha2128sAuthenticator{}
 	require.NoError(t, bcs.Deserialize(auth2, serialized))
 	assert.True(t, auth2.Verify(msg))
+}
+
+func TestSlhDsaSha2128sDerivationPathValidation(t *testing.T) {
+	t.Parallel()
+	seed, err := util.ParseHex("0x000102030405060708090a0b0c0d0e0f")
+	require.NoError(t, err)
+
+	derived, err := hd.DeriveSlhDsaSha2128sPrivateKey(hd.DefaultDerivationPath, seed)
+	require.NoError(t, err)
+	assert.Len(t, derived, SlhDsaSha2128sPrivateKeyLength)
+
+	for _, bad := range []string{"m", "m/0'", "m/0/1'", "m/44'/60'/0'/0'/0'", "m/44'/637'/0'/0'/0"} {
+		_, err = hd.DeriveSlhDsaSha2128sPrivateKey(bad, seed)
+		require.Error(t, err, "path %q must be rejected", bad)
+	}
+	assert.True(t, hd.IsValidSlhDsaHardenedPath(hd.DefaultDerivationPath))
+	assert.False(t, hd.IsValidSlhDsaHardenedPath("m"))
+	assert.False(t, hd.IsValidSlhDsaHardenedPath("m/44'/637'/0'/0'/0"))
+	assert.NotContains(t, hd.Slip10SlhDsaSha2128sSeed, "ed25519")
 }
 
 type failingReader struct{}
@@ -532,6 +552,15 @@ func TestSlhDsaSha2128sCrossSDKVectors(t *testing.T) {
 			AuthKeyHex         string `json:"auth_key_hex"`
 			Address            string `json:"address"`
 		} `json:"seed_vector"`
+		MnemonicVector struct {
+			Mnemonic           string `json:"mnemonic"`
+			Path               string `json:"path"`
+			SeedHex            string `json:"seed_hex"`
+			PublicKeyHex       string `json:"public_key_hex"`
+			BCSAnyPublicKeyHex string `json:"bcs_any_public_key_hex"`
+			AuthKeyHex         string `json:"auth_key_hex"`
+			Address            string `json:"address"`
+		} `json:"mnemonic_vector"`
 		SignatureVector struct {
 			SeedHex                      string `json:"seed_hex"`
 			PublicKeyHex                 string `json:"public_key_hex"`
@@ -577,7 +606,20 @@ func TestSlhDsaSha2128sCrossSDKVectors(t *testing.T) {
 	assert.Equal(t, authKey, fromPub)
 	assert.Equal(t, authKey, NewSingleSigner(priv).AuthKey())
 
-	// 2. Deterministic signature vector over fixed message.
+	// 2. Mnemonic vector: mnemonic + m/44'/637'/0'/0'/0' -> seed -> public key -> BCS -> address.
+	mPriv, err := SlhDsaSha2128sPrivateKeyFromDerivationPath(fixture.MnemonicVector.Mnemonic, fixture.MnemonicVector.Path, "")
+	require.NoError(t, err)
+	assert.Equal(t, fixture.MnemonicVector.SeedHex, hex.EncodeToString(mPriv.Bytes()))
+	mPub := mPriv.PublicKey()
+	assert.Equal(t, fixture.MnemonicVector.PublicKeyHex, hex.EncodeToString(mPub.Bytes()))
+	mAnyPubBCS, err := bcs.Serialize(mPub.ToAnyPublicKey())
+	require.NoError(t, err)
+	assert.Equal(t, fixture.MnemonicVector.BCSAnyPublicKeyHex, hex.EncodeToString(mAnyPubBCS))
+	mAuthKey := mPub.AuthKey()
+	assert.Equal(t, fixture.MnemonicVector.AuthKeyHex, hex.EncodeToString(mAuthKey.Bytes()))
+	assert.Equal(t, fixture.MnemonicVector.Address, mAuthKey.ToHex())
+
+	// 3. Deterministic signature vector over fixed message.
 	sigSeedBytes, err := hex.DecodeString(fixture.SignatureVector.SeedHex)
 	require.NoError(t, err)
 	sigPriv, err := NewSlhDsaSha2128sPrivateKeyFromSeeds(sigSeedBytes)
