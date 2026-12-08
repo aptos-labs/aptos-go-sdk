@@ -251,6 +251,13 @@ const DefaultDerivationPath = crypto.DefaultDerivationPath
 // BIP-39 mnemonic and Aptos BIP-44 hardened path.
 var Ed25519PrivateKeyFromDerivationPath = crypto.Ed25519PrivateKeyFromDerivationPath
 
+// SlhDsaPrivateKeyFromDerivationPath derives an SLH-DSA-SHA2-128s private key from a
+// BIP-39 mnemonic and a strict Aptos BIP-44 hardened path (m/44'/637'/a'/c'/i').
+var SlhDsaPrivateKeyFromDerivationPath = crypto.SlhDsaPrivateKeyFromDerivationPath
+
+// SlhDsaSha2128sPrivateKeyFromDerivationPath is an alias for SlhDsaPrivateKeyFromDerivationPath.
+var SlhDsaSha2128sPrivateKeyFromDerivationPath = crypto.SlhDsaPrivateKeyFromDerivationPath
+
 // NewSingleSigner wraps a MessageSigner for transaction signing.
 // Use this for Secp256k1 keys or when you want to use SingleKeyScheme.
 var NewSingleSigner = crypto.NewSingleSigner

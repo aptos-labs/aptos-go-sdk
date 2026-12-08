@@ -76,6 +76,30 @@ func TestNewSlhDsaSha2128sAccount(t *testing.T) {
 	assert.Equal(t, "slh-dsa-sha2-128s-priv-", privStr[:len("slh-dsa-sha2-128s-priv-")])
 }
 
+func TestNewSlhDsaSha2128sAccountFromMnemonic(t *testing.T) {
+	t.Parallel()
+	const mnemonic = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about"
+	a1, err := NewSlhDsaSha2128sAccountFromMnemonic(mnemonic)
+	require.NoError(t, err)
+	a2, err := NewSlhDsaSha2128sAccountFromDerivationPath(mnemonic, crypto.DefaultDerivationPath)
+	require.NoError(t, err)
+	assert.Equal(t, a1.Address, a2.Address)
+
+	_, err = NewSlhDsaSha2128sAccountFromDerivationPath(mnemonic, "m/44'/637'/0'/0'/0")
+	require.Error(t, err, "non-hardened final segment must be rejected for SLH-DSA")
+
+	// Cross-SDK mnemonic vector matching aptos-ts-sdk#1003.
+	const tsMnemonic = "shoot island position soft burden budget tooth cruel issue economy destroy above"
+	const wantAddr = "0x4d089392ed14c4f0636ea625c114ea40318fc0df6e7a52a489d783b7acd6a589"
+	derived, err := NewSlhDsaSha2128sAccountFromMnemonic(tsMnemonic)
+	require.NoError(t, err)
+	assert.Equal(t, wantAddr, derived.Address.StringLong())
+
+	derivedByPath, err := NewSlhDsaSha2128sAccountFromDerivationPath(tsMnemonic, crypto.DefaultDerivationPath)
+	require.NoError(t, err)
+	assert.Equal(t, wantAddr, derivedByPath.Address.StringLong())
+}
+
 func TestSlhDsaSha2128sSignedTransaction(t *testing.T) {
 	t.Parallel()
 	sender, err := NewSlhDsaSha2128sAccount()

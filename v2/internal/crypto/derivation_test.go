@@ -36,6 +36,43 @@ func TestEd25519PrivateKeyFromDerivationPathInvalidPath(t *testing.T) {
 	}
 }
 
+func TestSlhDsaPrivateKeyFromDerivationPath(t *testing.T) {
+	t.Parallel()
+	const mnemonic = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about"
+	key, err := SlhDsaPrivateKeyFromDerivationPath(mnemonic, hd.DefaultDerivationPath, "")
+	if err != nil {
+		t.Fatalf("SlhDsaPrivateKeyFromDerivationPath() error = %v", err)
+	}
+	if len(key.Bytes()) != SlhDsaPrivateKeySize {
+		t.Fatalf("expected %d-byte key, got %d", SlhDsaPrivateKeySize, len(key.Bytes()))
+	}
+	key2, err := SlhDsaPrivateKeyFromDerivationPath(mnemonic, hd.DefaultDerivationPath, "")
+	if err != nil {
+		t.Fatalf("second derivation error = %v", err)
+	}
+	if key.ToHex() != key2.ToHex() {
+		t.Fatal("derivation is not deterministic")
+	}
+	keyWithPass, err := SlhDsaPrivateKeyFromDerivationPath(mnemonic, hd.DefaultDerivationPath, "secret")
+	if err != nil {
+		t.Fatalf("derivation with passphrase error = %v", err)
+	}
+	if key.ToHex() == keyWithPass.ToHex() {
+		t.Fatal("passphrase should change the derived SLH-DSA key")
+	}
+	if _, err := SlhDsaPrivateKeyFromDerivationPath(mnemonic, "m/44'/637'/0'/0'/0", ""); err == nil {
+		t.Fatal("expected error for non-hardened path")
+	}
+	for _, badPath := range []string{"m", "m/0'", "m/44'/60'/0'/0'/0'", "m/44'/637'/0'/0/0'", "m/44'/637'/0'/0'/0'/0'"} {
+		if _, err := SlhDsaPrivateKeyFromDerivationPath(mnemonic, badPath, ""); err == nil {
+			t.Fatalf("expected error for non-Aptos derivation path %q", badPath)
+		}
+	}
+	if _, err := SlhDsaPrivateKeyFromDerivationPath("invalid mnemonic", hd.DefaultDerivationPath, ""); err == nil {
+		t.Fatal("expected error for invalid mnemonic")
+	}
+}
+
 func TestValidateMnemonic(t *testing.T) {
 	t.Parallel()
 	if !ValidateMnemonic("abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about") {

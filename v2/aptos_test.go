@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestVersion(t *testing.T) {
@@ -166,4 +167,17 @@ func TestDeriveSchemeConstants(t *testing.T) {
 	assert.Equal(t, uint8(252), DeriveObjectScheme)
 	assert.Equal(t, uint8(254), NamedObjectScheme)
 	assert.Equal(t, uint8(255), ResourceAccountScheme)
+}
+
+func TestSlhDsaPrivateKeyFromDerivationPathReexports(t *testing.T) {
+	t.Parallel()
+	const tsMnemonic = "shoot island position soft burden budget tooth cruel issue economy destroy above"
+	const wantAddr = "0x4d089392ed14c4f0636ea625c114ea40318fc0df6e7a52a489d783b7acd6a589"
+
+	key1, err := SlhDsaPrivateKeyFromDerivationPath(tsMnemonic, DefaultDerivationPath, "")
+	require.NoError(t, err)
+	key2, err := SlhDsaSha2128sPrivateKeyFromDerivationPath(tsMnemonic, DefaultDerivationPath, "")
+	require.NoError(t, err)
+	assert.Equal(t, key1.Bytes(), key2.Bytes())
+	assert.Equal(t, wantAddr, NewSlhDsaSingleSigner(key1).AuthKey().ToHex())
 }

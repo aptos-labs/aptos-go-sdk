@@ -125,3 +125,80 @@ func TestValidateMnemonic(t *testing.T) {
 		t.Fatal("expected invalid mnemonic")
 	}
 }
+
+func TestFromSlhDsaSha2128sMnemonic(t *testing.T) {
+	t.Parallel()
+	const tsMnemonic = "shoot island position soft burden budget tooth cruel issue economy destroy above"
+	// Cross-SDK test vector verified against @aptos-labs/ts-sdk#1003.
+	const wantAddress = "0x4d089392ed14c4f0636ea625c114ea40318fc0df6e7a52a489d783b7acd6a589"
+
+	acc, err := FromSlhDsaSha2128sMnemonic(tsMnemonic)
+	if err != nil {
+		t.Fatalf("FromSlhDsaSha2128sMnemonic() error = %v", err)
+	}
+	if acc.Address().String() != wantAddress {
+		t.Errorf("Address() = %s, want %s", acc.Address().String(), wantAddress)
+	}
+
+	byPath, err := FromSlhDsaSha2128sDerivationPath(tsMnemonic, DefaultDerivationPath)
+	if err != nil {
+		t.Fatalf("FromSlhDsaSha2128sDerivationPath() error = %v", err)
+	}
+	if byPath.Address() != acc.Address() {
+		t.Errorf("FromSlhDsaSha2128sDerivationPath() address = %s, want %s", byPath.Address(), acc.Address())
+	}
+
+	msg := []byte("aptos slh-dsa mnemonic derivation")
+	auth, err := acc.Sign(msg)
+	if err != nil {
+		t.Fatalf("Sign() error = %v", err)
+	}
+	if !auth.Verify(msg) {
+		t.Fatal("derived SLH-DSA account signature verification failed")
+	}
+}
+
+func TestFromSlhDsaSha2128sDerivationPathCustomAndPassphrase(t *testing.T) {
+	t.Parallel()
+	acc0, err := FromSlhDsaSha2128sMnemonic(testMnemonic)
+	if err != nil {
+		t.Fatalf("FromSlhDsaSha2128sMnemonic() error = %v", err)
+	}
+	acc1, err := FromSlhDsaSha2128sDerivationPath(testMnemonic, "m/44'/637'/1'/0'/0'")
+	if err != nil {
+		t.Fatalf("FromSlhDsaSha2128sDerivationPath() error = %v", err)
+	}
+	if acc0.Address() == acc1.Address() {
+		t.Fatal("different account indices should produce different SLH-DSA addresses")
+	}
+
+	accPass, err := FromSlhDsaSha2128sMnemonic(testMnemonic, &DerivationConfig{Passphrase: "secret"})
+	if err != nil {
+		t.Fatalf("FromSlhDsaSha2128sMnemonic(passphrase) error = %v", err)
+	}
+	if acc0.Address() == accPass.Address() {
+		t.Fatal("passphrase should change the derived SLH-DSA address")
+	}
+}
+
+func TestFromSlhDsaSha2128sDerivationPathErrors(t *testing.T) {
+	t.Parallel()
+	if _, err := FromSlhDsaSha2128sMnemonic("invalid mnemonic phrase"); err == nil {
+		t.Fatal("expected error for invalid mnemonic")
+	}
+	for _, badPath := range []string{
+		"m/44'/637'/0'/0'/0",
+		"m/44'/637'/0'/0/0'",
+		"m/44'/60'/0'/0'/0'",
+		"m/44'/637'/0'/0'",
+		"m/44'/637'/0'/0'/0'/0'",
+		"m/44'/637'/2147483648'/0'/0'",
+	} {
+		if _, err := FromSlhDsaSha2128sDerivationPath(testMnemonic, badPath); err == nil {
+			t.Errorf("expected error for invalid SLH-DSA path %q", badPath)
+		}
+	}
+	if _, err := FromSlhDsaSha2128sDerivationPath(testMnemonic, DefaultDerivationPath, &DerivationConfig{}, &DerivationConfig{}); err == nil {
+		t.Fatal("expected error when multiple DerivationConfig values are provided")
+	}
+}
