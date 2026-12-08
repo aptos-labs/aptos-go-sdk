@@ -1,6 +1,7 @@
 package crypto
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/aptos-labs/aptos-go-sdk/crypto/hd"
@@ -70,6 +71,45 @@ func TestSlhDsaSha2128sPrivateKeyFromDerivationPath(t *testing.T) {
 	}
 	if _, err := SlhDsaSha2128sPrivateKeyFromDerivationPath("invalid mnemonic", hd.DefaultDerivationPath, ""); err == nil {
 		t.Fatal("expected error for invalid mnemonic")
+	}
+
+	// Whitespace and uppercase normalization must produce the exact same key.
+	const tsMnemonic = "shoot island position soft burden budget tooth cruel issue economy destroy above"
+	canonical, err := SlhDsaSha2128sPrivateKeyFromDerivationPath(tsMnemonic, hd.DefaultDerivationPath, "")
+	if err != nil {
+		t.Fatalf("canonical derivation error = %v", err)
+	}
+	messy := "  " + strings.ReplaceAll(strings.ToUpper(tsMnemonic), " ", "   \t\n  ") + "  "
+	normalized, err := SlhDsaSha2128sPrivateKeyFromDerivationPath(messy, hd.DefaultDerivationPath, "")
+	if err != nil {
+		t.Fatalf("normalized derivation error = %v", err)
+	}
+	if canonical.ToHex() != normalized.ToHex() {
+		t.Fatal("whitespace/case normalization must derive the same SLH-DSA key")
+	}
+
+	// BIP-39 English wordlist & checksum validation must reject bad mnemonics without leaking phrase words.
+	invalidMnemonics := []struct {
+		name     string
+		mnemonic string
+	}{
+		{"invalid checksum (12 valid English words)", "shoot island position soft burden budget tooth cruel issue economy destroy abandon"},
+		{"unknown word", "shoot island position soft burden budget tooth cruel issue economy destroy notaword"},
+		{"wrong word count (11 words)", "shoot island position soft burden budget tooth cruel issue economy destroy"},
+		{"empty input", ""},
+		{"whitespace-only input", "   \t\n  "},
+	}
+	for _, tc := range invalidMnemonics {
+		_, err := SlhDsaSha2128sPrivateKeyFromDerivationPath(tc.mnemonic, hd.DefaultDerivationPath, "")
+		if err == nil {
+			t.Errorf("%s: expected error", tc.name)
+			continue
+		}
+		for _, leaked := range []string{"shoot", "island", "abandon", "notaword"} {
+			if strings.Contains(err.Error(), leaked) {
+				t.Errorf("%s: error message must not leak mnemonic word %q: %v", tc.name, leaked, err)
+			}
+		}
 	}
 }
 

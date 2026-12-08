@@ -1,6 +1,7 @@
 package account
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/aptos-labs/aptos-go-sdk/v2/internal/crypto/hd"
@@ -148,6 +149,16 @@ func TestFromSlhDsaSha2128sMnemonic(t *testing.T) {
 		t.Errorf("FromSlhDsaSha2128sDerivationPath() address = %s, want %s", byPath.Address(), acc.Address())
 	}
 
+	// Whitespace and casing normalization must produce the same address.
+	messy := "  " + strings.ReplaceAll(strings.ToUpper(tsMnemonic), " ", "   \t\n  ") + "  "
+	normalized, err := FromSlhDsaSha2128sMnemonic(messy)
+	if err != nil {
+		t.Fatalf("FromSlhDsaSha2128sMnemonic(normalized) error = %v", err)
+	}
+	if normalized.Address().String() != wantAddress {
+		t.Errorf("normalized Address() = %s, want %s", normalized.Address().String(), wantAddress)
+	}
+
 	msg := []byte("aptos slh-dsa mnemonic derivation")
 	auth, err := acc.Sign(msg)
 	if err != nil {
@@ -199,8 +210,39 @@ func TestFromSlhDsaSha2128sDerivationPathCustomAndPassphrase(t *testing.T) {
 
 func TestFromSlhDsaSha2128sDerivationPathErrors(t *testing.T) {
 	t.Parallel()
-	if _, err := FromSlhDsaSha2128sMnemonic("invalid mnemonic phrase"); err == nil {
-		t.Fatal("expected error for invalid mnemonic")
+	invalidMnemonics := []struct {
+		name     string
+		mnemonic string
+	}{
+		{"invalid phrase", "invalid mnemonic phrase"},
+		{"invalid checksum (12 valid English words)", "shoot island position soft burden budget tooth cruel issue economy destroy abandon"},
+		{"unknown word", "shoot island position soft burden budget tooth cruel issue economy destroy notaword"},
+		{"wrong word count (11 words)", "shoot island position soft burden budget tooth cruel issue economy destroy"},
+		{"empty input", ""},
+		{"whitespace-only input", "   \t\n  "},
+	}
+	for _, tc := range invalidMnemonics {
+		_, err := FromSlhDsaSha2128sMnemonic(tc.mnemonic)
+		if err == nil {
+			t.Errorf("%s: FromSlhDsaSha2128sMnemonic expected error", tc.name)
+			continue
+		}
+		for _, leaked := range []string{"shoot", "island", "abandon", "notaword"} {
+			if strings.Contains(err.Error(), leaked) {
+				t.Errorf("%s: error message must not leak mnemonic word %q: %v", tc.name, leaked, err)
+			}
+		}
+
+		_, err = FromSlhDsaSha2128sDerivationPath(tc.mnemonic, DefaultDerivationPath)
+		if err == nil {
+			t.Errorf("%s: FromSlhDsaSha2128sDerivationPath expected error", tc.name)
+			continue
+		}
+		for _, leaked := range []string{"shoot", "island", "abandon", "notaword"} {
+			if strings.Contains(err.Error(), leaked) {
+				t.Errorf("%s: error message must not leak mnemonic word %q: %v", tc.name, leaked, err)
+			}
+		}
 	}
 	for _, badPath := range []string{
 		"m/44'/637'/0'/0'/0",

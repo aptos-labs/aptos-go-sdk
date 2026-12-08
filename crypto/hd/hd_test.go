@@ -22,8 +22,23 @@ func TestValidateMnemonic(t *testing.T) {
 	if !ValidateMnemonic(testMnemonic) {
 		t.Fatal("expected valid mnemonic")
 	}
-	if ValidateMnemonic("not a valid mnemonic phrase") {
-		t.Fatal("expected invalid mnemonic")
+	if !ValidateMnemonic("  ABANDON  abandon\tabandon abandon abandon abandon abandon abandon abandon abandon abandon about\n") {
+		t.Fatal("expected normalized mnemonic to validate")
+	}
+	for _, tc := range []struct {
+		name     string
+		mnemonic string
+	}{
+		{"arbitrary invalid phrase", "not a valid mnemonic phrase"},
+		{"invalid checksum (12 valid English words)", "shoot island position soft burden budget tooth cruel issue economy destroy abandon"},
+		{"unknown word", "shoot island position soft burden budget tooth cruel issue economy destroy notaword"},
+		{"wrong word count (11 words)", "shoot island position soft burden budget tooth cruel issue economy destroy"},
+		{"empty input", ""},
+		{"whitespace-only input", "   \t\n  "},
+	} {
+		if ValidateMnemonic(tc.mnemonic) {
+			t.Errorf("%s: expected ValidateMnemonic to return false", tc.name)
+		}
 	}
 }
 
@@ -137,9 +152,27 @@ func TestMnemonicToSeedPassphrase(t *testing.T) {
 
 func TestMnemonicToSeedInvalid(t *testing.T) {
 	t.Parallel()
-	_, err := MnemonicToSeed("not a valid mnemonic phrase", "")
-	if err == nil {
-		t.Fatal("expected error for invalid mnemonic")
+	for _, tc := range []struct {
+		name     string
+		mnemonic string
+	}{
+		{"arbitrary invalid phrase", "not a valid mnemonic phrase"},
+		{"invalid checksum (12 valid English words)", "shoot island position soft burden budget tooth cruel issue economy destroy abandon"},
+		{"unknown word", "shoot island position soft burden budget tooth cruel issue economy destroy notaword"},
+		{"wrong word count (11 words)", "shoot island position soft burden budget tooth cruel issue economy destroy"},
+		{"empty input", ""},
+		{"whitespace-only input", "   \t\n  "},
+	} {
+		_, err := MnemonicToSeed(tc.mnemonic, "")
+		if err == nil {
+			t.Errorf("%s: expected error for invalid mnemonic", tc.name)
+			continue
+		}
+		for _, leaked := range []string{"shoot", "island", "abandon", "notaword"} {
+			if strings.Contains(err.Error(), leaked) {
+				t.Errorf("%s: error message must not leak mnemonic word %q: %v", tc.name, leaked, err)
+			}
+		}
 	}
 }
 

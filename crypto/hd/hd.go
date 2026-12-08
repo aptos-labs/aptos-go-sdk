@@ -27,9 +27,10 @@ const (
 	// DefaultDerivationPath is the standard Petra-style Aptos Ed25519 derivation path.
 	DefaultDerivationPath = "m/44'/637'/0'/0'/0'"
 
-	// Slip10SlhDsaSha2128sSeed is the custom, non-standard SLIP-0010 HMAC key ("curve"
-	// parameter) for SLH-DSA-SHA2-128s, matching the TypeScript SDK (aptos-ts-sdk#802, #1003)
-	// and AIP-137. It is not a registered SLIP-0010 curve name.
+	// Slip10SlhDsaSha2128sSeed is the SLH-DSA-SHA2-128s SLIP-0010 HMAC key ("curve"
+	// parameter), matching the TypeScript SDK (aptos-ts-sdk#802, #1003).
+	//
+	// Note: This is not standardized but is described in AIP-137.
 	Slip10SlhDsaSha2128sSeed = "SLH-DSA-SHA2-128s seed"
 
 	// SlhDsaSha2128sPrivateKeyLength is the serialized SLH-DSA-SHA2-128s private-key
@@ -203,6 +204,7 @@ func deriveSlhDsaSha2128sRaw(path string, seed []byte) ([]byte, error) {
 	}
 	threeSeeds := make([]byte, 0, SlhDsaSha2128sPrivateKeyLength)
 	threeSeeds = append(threeSeeds, current.key...)
+	// See AIP-137 (https://github.com/aptos-foundation/AIPs/blob/main/aips/aip-137-post-quantum-aptos-accounts-via-slh-dsa-sha2-128s.md#support-for-slip-0010-hd-wallets) for why it is okay to rely partially on the chain code here.
 	threeSeeds = append(threeSeeds, current.chainCode[:16]...)
 	return threeSeeds, nil
 }
