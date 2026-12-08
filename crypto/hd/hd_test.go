@@ -275,8 +275,21 @@ func TestDeriveSlhDsaSha2128sPrivateKeyTSVectors(t *testing.T) {
 			t.Errorf("deriveSlhDsaSha2128sRaw(%q) = %x, want %s", v.path, got, v.want)
 		}
 	}
-	if _, err := deriveSlhDsaSha2128sRaw("m/0/1'", seed); err == nil {
-		t.Fatal("expected error for non-hardened raw path")
+	for _, badRaw := range []string{
+		"",
+		"x",
+		"n/0'",
+		"m/",
+		"m/'",
+		"m/0",
+		"m/0/1'",
+		"m/abc'",
+		"m/2147483648'",
+		"m/18446744073709551616'",
+	} {
+		if _, err := deriveSlhDsaSha2128sRaw(badRaw, seed); err == nil {
+			t.Errorf("deriveSlhDsaSha2128sRaw(%q): expected error", badRaw)
+		}
 	}
 }
 

@@ -179,6 +179,22 @@ func TestFromSlhDsaSha2128sDerivationPathCustomAndPassphrase(t *testing.T) {
 	if acc0.Address() == accPass.Address() {
 		t.Fatal("passphrase should change the derived SLH-DSA address")
 	}
+
+	accNilCfg, err := FromSlhDsaSha2128sMnemonic(testMnemonic, nil)
+	if err != nil {
+		t.Fatalf("FromSlhDsaSha2128sMnemonic(nil) error = %v", err)
+	}
+	if accNilCfg.Address() != acc0.Address() {
+		t.Errorf("nil DerivationConfig address = %s, want %s", accNilCfg.Address(), acc0.Address())
+	}
+
+	accSingleKeyCfg, err := FromSlhDsaSha2128sMnemonic(testMnemonic, &DerivationConfig{SingleKey: true})
+	if err != nil {
+		t.Fatalf("FromSlhDsaSha2128sMnemonic(SingleKey) error = %v", err)
+	}
+	if accSingleKeyCfg.Address() != acc0.Address() {
+		t.Errorf("SingleKey DerivationConfig address = %s, want %s", accSingleKeyCfg.Address(), acc0.Address())
+	}
 }
 
 func TestFromSlhDsaSha2128sDerivationPathErrors(t *testing.T) {

@@ -149,22 +149,26 @@ func IsValidSlhDsaHardenedPath(path string) bool {
 	return true
 }
 
-func isValidRawHardenedPath(path string) bool {
+func parseRawHardenedPath(path string) ([]uint32, error) {
 	if path == "m" {
-		return true
+		return nil, nil
 	}
 	if !strings.HasPrefix(path, "m/") {
-		return false
+		return nil, fmt.Errorf("invalid SLH-DSA hardened derivation path: %q", path)
 	}
-	for _, part := range strings.Split(path, "/")[1:] {
+	parts := strings.Split(path, "/")[1:]
+	segments := make([]uint32, len(parts))
+	for i, part := range parts {
 		if len(part) < 2 || !strings.HasSuffix(part, "'") {
-			return false
+			return nil, fmt.Errorf("invalid SLH-DSA hardened derivation path: %q", path)
 		}
-		if _, err := parseSegment(strings.TrimSuffix(part, "'")); err != nil {
-			return false
+		seg, err := parseSegment(strings.TrimSuffix(part, "'"))
+		if err != nil {
+			return nil, fmt.Errorf("invalid SLH-DSA hardened derivation path: %q: %w", path, err)
 		}
+		segments[i] = seg
 	}
-	return true
+	return segments, nil
 }
 
 func parseSegment(cleaned string) (uint32, error) {
@@ -189,21 +193,13 @@ func parseSegment(cleaned string) (uint32, error) {
 // Exported callers should use [DeriveSlhDsaSha2128sPrivateKey], which enforces
 // the Aptos m/44'/637'/a'/c'/i' path format.
 func deriveSlhDsaSha2128sRaw(path string, seed []byte) ([]byte, error) {
-	if !isValidRawHardenedPath(path) {
-		return nil, fmt.Errorf("invalid SLH-DSA hardened derivation path: %q", path)
+	segments, err := parseRawHardenedPath(path)
+	if err != nil {
+		return nil, err
 	}
 	current := deriveKey([]byte(Slip10SlhDsaSha2128sSeed), seed)
-	if path != "m" {
-		segments, err := SplitPath(path)
-		if err != nil {
-			return nil, err
-		}
-		for i, segment := range segments {
-			if segment >= HardenedOffset {
-				return nil, fmt.Errorf("path segment at index %d (%d) must be less than %d", i, segment, HardenedOffset)
-			}
-			current = ckdPriv(current, segment+HardenedOffset)
-		}
+	for _, segment := range segments {
+		current = ckdPriv(current, segment+HardenedOffset)
 	}
 	threeSeeds := make([]byte, 0, SlhDsaSha2128sPrivateKeyLength)
 	threeSeeds = append(threeSeeds, current.key...)
