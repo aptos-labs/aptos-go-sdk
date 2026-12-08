@@ -5,16 +5,13 @@ adheres to the format set out by [Keep a Changelog](https://keepachangelog.com/e
 
 # Unreleased
 
-- [`Feature`] Restore SLIP-0010/BIP-44 mnemonic key derivation for SLH-DSA-SHA2-128s post-quantum accounts, matching aptos-ts-sdk#1003
-  - `NewSlhDsaSha2128sAccountFromMnemonic`, `NewSlhDsaSha2128sAccountFromDerivationPath`, and `crypto.SlhDsaSha2128sPrivateKeyFromDerivationPath`
-  - `hd.DeriveSlhDsaSha2128sPrivateKey`, `hd.IsValidSlhDsaHardenedPath`, `hd.Slip10SlhDsaSha2128sSeed` (`"SLH-DSA-SHA2-128s seed"`), and strict 5-segment hardened Aptos path validation (`m/44'/637'/a'/c'/i'`)
+# v1.15.0 (12/8/2026)
 
-# v1.15.0 (12/4/2026)
-
-- [`Feature`] Add SLH-DSA-SHA2-128s (post-quantum, AIP-137) signature support to the v1 module, modeled on aptos-ts-sdk#802 and aligned with aptos-ts-sdk#1000, and align v2 to match
+- [`Feature`] Add SLH-DSA-SHA2-128s (post-quantum, AIP-137) signature support to the v1 module, modeled on aptos-ts-sdk#802 and aligned with aptos-ts-sdk#1000 and aptos-ts-sdk#1003, and align v2 to match
   - `crypto.SlhDsaSha2128sPrivateKey` / `SlhDsaSha2128sPublicKey` / `SlhDsaSha2128sSignature` (48-byte seed-triple private key, 32-byte public key, 7,856-byte signature) via `github.com/cloudflare/circl/sign/slhdsa`, with deterministic signing
   - `AnyPublicKey` variant 5 and `AnySignature` variant 4, usable with `SingleSigner`, `MultiKey`, multi-agent and fee-payer authenticators; address derived as the SingleKey auth key (including via `AuthenticationKey.FromPublicKey`)
-  - `NewSlhDsaSha2128sAccount` for random SLH-DSA-SHA2-128s SingleKey accounts (mnemonic key derivation is deferred until finalized, matching aptos-ts-sdk#1000)
+  - `NewSlhDsaSha2128sAccount` for random SLH-DSA-SHA2-128s SingleKey accounts
+  - SLIP-0010/BIP-44 mnemonic key derivation for SLH-DSA-SHA2-128s post-quantum accounts: `NewSlhDsaSha2128sAccountFromMnemonic`, `NewSlhDsaSha2128sAccountFromDerivationPath`, `crypto.SlhDsaSha2128sPrivateKeyFromDerivationPath`, `hd.DeriveSlhDsaSha2128sPrivateKey`, `hd.IsValidSlhDsaHardenedPath`, `hd.Slip10SlhDsaSha2128sSeed` (`"SLH-DSA-SHA2-128s seed"`), and strict 5-segment hardened Aptos path validation (`m/44'/637'/a'/c'/i'`)
   - AIP-80 private-key format `slh-dsa-sha2-128s-priv-0x...` (`PrivateKeyVariantSlhDsaSha2128s`) in both v1 and v2
 - [`Fix`] Fix `MultiKeyBitmap.ContainsKey` so set bits other than bit 7 of each byte are reported correctly, harden `MultiKey.Verify` against out-of-bounds/mismatched bitmaps, and validate `MultiKey`/`MultiKeySignature`/`MultiKeyBitmap` BCS lengths in v1 and v2
 - [`Security`] BCS `ReadBytes` now checks the declared length against the remaining input before allocating (a 6-byte payload could previously force a 4 GB allocation); new `Deserializer.ReadBoundedBytes`, used for exact-length SLH-DSA public key / signature decoding
