@@ -84,10 +84,22 @@ func toMultiKeySingleSigner(signer MessageSigner) (*SingleSigner, error) {
 	}
 }
 
+// errUninitializedMultiKeySigner is returned when a [MultiKeySigner] was not built with
+// NewMultiKeySigner (e.g. a zero value), so it has no public key or signers.
+var errUninitializedMultiKeySigner = errors.New("multi key signer: not initialized, use NewMultiKeySigner")
+
+// initialized reports whether s was built by NewMultiKeySigner.
+func (s *MultiKeySigner) initialized() bool {
+	return s != nil && s.publicKey != nil && len(s.indices) > 0
+}
+
 // SignMessage signs msg with every held key and returns a [*MultiKeySignature].
 //
 // Implements [Signer].
 func (s *MultiKeySigner) SignMessage(msg []byte) (Signature, error) {
+	if !s.initialized() {
+		return nil, errUninitializedMultiKeySigner
+	}
 	indexed := make([]IndexedAnySignature, 0, len(s.indices))
 	for _, index := range s.indices {
 		sig, err := s.signers[index].SignMessage(msg)
@@ -126,6 +138,9 @@ func (s *MultiKeySigner) Sign(msg []byte) (*AccountAuthenticator, error) {
 //
 // Implements [Signer].
 func (s *MultiKeySigner) SimulationAuthenticator() *AccountAuthenticator {
+	if !s.initialized() {
+		return nil
+	}
 	indexed := make([]IndexedAnySignature, 0, len(s.indices))
 	for _, index := range s.indices {
 		indexed = append(indexed, IndexedAnySignature{Index: index, Signature: s.signers[index].EmptySignature()})
@@ -144,6 +159,9 @@ func (s *MultiKeySigner) SimulationAuthenticator() *AccountAuthenticator {
 //
 // Implements [Signer].
 func (s *MultiKeySigner) AuthKey() *AuthenticationKey {
+	if !s.initialized() {
+		return nil
+	}
 	return s.publicKey.AuthKey()
 }
 
@@ -151,5 +169,8 @@ func (s *MultiKeySigner) AuthKey() *AuthenticationKey {
 //
 // Implements [Signer].
 func (s *MultiKeySigner) PubKey() PublicKey {
+	if !s.initialized() {
+		return nil // avoid returning a non-nil interface holding a nil *MultiKey
+	}
 	return s.publicKey
 }

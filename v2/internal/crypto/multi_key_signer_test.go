@@ -109,3 +109,25 @@ func TestMultiKeySignerErrorPaths(t *testing.T) {
 	_, err = signer.Sign([]byte("msg"))
 	require.ErrorContains(t, err, "not initialized")
 }
+
+func TestMultiKeySignerUninitialized(t *testing.T) {
+	t.Parallel()
+
+	for name, signer := range map[string]*MultiKeySigner{"zero value": {}, "nil": nil} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			sig, err := signer.SignMessage([]byte("msg"))
+			require.ErrorIs(t, err, errUninitializedMultiKeySigner)
+			assert.Nil(t, sig)
+
+			auth, err := signer.Sign([]byte("msg"))
+			require.ErrorIs(t, err, errUninitializedMultiKeySigner)
+			assert.Nil(t, auth)
+
+			assert.Nil(t, signer.SimulationAuthenticator())
+			assert.Nil(t, signer.AuthKey())
+			assert.Nil(t, signer.PubKey())
+		})
+	}
+}
