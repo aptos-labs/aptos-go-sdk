@@ -4,16 +4,17 @@
 # the repo root (`v1.Y.Z` for v1, `v2.Y.Z` for the `v2/` major-version
 # subdirectory; proxy.golang.org ignores `v2/vX.Y.Z` tags). Because
 # proxy.golang.org caches tags permanently once requested, this workflow gates
-# tag creation behind the `go-release` GitHub Environment (wait timer +
-# required reviewer approval).
+# tag creation behind the `go-release` GitHub Environment (where wait timer,
+# required reviewers, and deployment branch policy can be enforced).
 #
-# Required `go-release` Environment variables / secrets:
-#   vars.GO_RELEASE_APP_ID            - GitHub App ID with contents:write and
-#                                       bypass permission on the `releases` tag ruleset
-#   secrets.GO_RELEASE_APP_PRIVATE_KEY - Private key for that GitHub App
+# Authentication uses the workflow's built-in `GITHUB_TOKEN` (scoped to
+# `contents: write` only on the `tag-and-release` job) — no separate GitHub App
+# or custom release secrets are required.
 #
-# Tags are created via the GitHub Git Data API using the App token so GitHub
-# automatically signs the annotated tag object (satisfying `required_signatures`).
+# Note on the `releases` tag ruleset: `GITHUB_TOKEN` can create new tags as long
+# as the ruleset does not enforce a `creation` restriction (`github-actions[bot]`
+# cannot be added as a ruleset bypass actor) and the target commit on `main` is
+# signed (satisfying `required_signatures`).
 
 name: Release Go Module
 
@@ -58,6 +59,7 @@ jobs:
       tag: ${{ steps.validate.outputs.tag }}
       commit_sha: ${{ steps.validate.outputs.commit_sha }}
       prerelease: ${{ steps.validate.outputs.prerelease }}
+      module_path: ${{ steps.validate.outputs.module_path }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -83,11 +85,13 @@ jobs:
               echo "::error::Module v2 requires major version 2 (got $VERSION)"
               exit 1
             fi
+            MODULE_PATH="github.com/aptos-labs/aptos-go-sdk/v2"
           else
             if [[ "$MAJOR" != "0" && "$MAJOR" != "1" ]]; then
               echo "::error::Module v1 requires major version 0 or 1 (got $VERSION)"
               exit 1
             fi
+            MODULE_PATH="github.com/aptos-labs/aptos-go-sdk"
           fi
           # Both root v1 and the v2/ major-version subdirectory use root-level
           # vX.Y.Z tags so proxy.golang.org resolves module .../v2@v2.X.Y.
@@ -111,10 +115,11 @@ jobs:
             PRERELEASE="false"
           fi
 
-          echo "Validated release: tag=${TAG}, commit=${COMMIT_SHA}, prerelease=${PRERELEASE}"
+          echo "Validated release: module=${MODULE_PATH}, tag=${TAG}, commit=${COMMIT_SHA}, prerelease=${PRERELEASE}"
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
           echo "commit_sha=${COMMIT_SHA}" >> "$GITHUB_OUTPUT"
           echo "prerelease=${PRERELEASE}" >> "$GITHUB_OUTPUT"
+          echo "module_path=${MODULE_PATH}" >> "$GITHUB_OUTPUT"
 
       - uses: jdx/mise-action@c2a87611a18de5b3828c5652fe268e992400cb5c # v4.3.0
         with:
@@ -136,34 +141,23 @@ jobs:
           go test -short ./...
 
   tag-and-release:
-    name: Create signed tag & GitHub Release
+    name: Create tag, GitHub Release & warm Go proxy
     runs-on: ubuntu-latest
     needs: verify
     if: inputs.dry_run == false
     environment: go-release
     permissions:
-      contents: read
+      contents: write
     steps:
-      - name: Mint release GitHub App token
-        id: app-token
-        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
-        with:
-          app-id: ${{ vars.GO_RELEASE_APP_ID }}
-          private-key: ${{ secrets.GO_RELEASE_APP_PRIVATE_KEY }}
-          repositories: ${{ github.event.repository.name }}
-          permission-contents: write
-
-      - name: Create GitHub-signed annotated tag and publish Release
+      - name: Create annotated tag and publish Release
         env:
-          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           TAG: ${{ needs.verify.outputs.tag }}
           COMMIT_SHA: ${{ needs.verify.outputs.commit_sha }}
           PRERELEASE: ${{ needs.verify.outputs.prerelease }}
         run: |
           set -euo pipefail
-          # Creating an annotated tag object via the Git Data API with a GitHub App
-          # token signs the tag automatically, satisfying `required_signatures`.
           TAG_SHA=$(gh api "repos/${REPO}/git/tags" \
             --method POST \
             -f tag="${TAG}" \
@@ -184,3 +178,23 @@ jobs:
             -F draft=false \
             -F prerelease="${PRERELEASE}" \
             -F generate_release_notes=true
+
+      - name: Warm Go module proxy
+        env:
+          MODULE_PATH: ${{ needs.verify.outputs.module_path }}
+          TAG: ${{ needs.verify.outputs.tag }}
+        run: |
+          set -euo pipefail
+          PROXY_URL="https://proxy.golang.org/${MODULE_PATH}/@v/${TAG}.info"
+          echo "Warming Go proxy: ${PROXY_URL}"
+          for attempt in 1 2 3 4 5 6; do
+            if INFO=$(curl -fsS --max-time 15 "$PROXY_URL" 2>/dev/null); then
+              echo "Indexed on proxy.golang.org: ${INFO}"
+              exit 0
+            fi
+            if [[ "$attempt" -lt 6 ]]; then
+              echo "Attempt ${attempt}/6: waiting for proxy.golang.org to index ${MODULE_PATH}@${TAG}..."
+              sleep 5
+            fi
+          done
+          echo "::warning::proxy.golang.org did not index ${MODULE_PATH}@${TAG} after 6 attempts; verify manually at ${PROXY_URL}."
