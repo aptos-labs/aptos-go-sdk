@@ -5,6 +5,7 @@ adheres to the format set out by [Keep a Changelog](https://keepachangelog.com/e
 
 # Unreleased
 
+- [`Fix`] A zero-value or nil `MultiKeySigner` (not built with `NewMultiKeySigner`) now returns an error from `Sign` / `SignMessage` and nil from `SimulationAuthenticator` / `AuthKey` / `PubKey`, instead of producing an authenticator with no public key and an all-zero address
 - [`Feature`] Expose SLH-DSA-SHA2-128s (post-quantum, AIP-137) accounts and crypto types publicly in v2, aligned with aptos-ts-sdk#1000 and aptos-ts-sdk#1003
   - Public crypto re-exports in `aptos`: `SlhDsaPrivateKey`, `SlhDsaPublicKey`, `SlhDsaSignature`, `SlhDsaAuthenticator` (and `SlhDsaSha2128s*` aliases), `GenerateSlhDsaPrivateKey`, `GenerateSlhDsaSha2128sPrivateKey`, `SlhDsaPrivateKeyFromDerivationPath`, `SlhDsaSha2128sPrivateKeyFromDerivationPath`, `NewSlhDsaSingleSigner`, and `AnyPublicKeyVariant*` / `AnySignatureVariant*` / `PrivateKeyVariant*` constants
   - `account.NewSlhDsaSha2128s`, `account.FromSlhDsaSha2128sPrivateKey`, `account.FromSlhDsaSha2128sMnemonic`, `account.FromSlhDsaSha2128sDerivationPath` (SLIP-0010 with `"SLH-DSA-SHA2-128s seed"` and strict hardened Aptos paths `m/44'/637'/a'/c'/i'`), and SLH-DSA-SHA2-128s support in `account.FromAIP80` (`slh-dsa-sha2-128s-priv-0x...`) and `account.FromPrivateKeyHex`
