@@ -5,11 +5,10 @@ adheres to the format set out by [Keep a Changelog](https://keepachangelog.com/e
 
 # Unreleased
 
+# v1.15.0 (12/11/2026)
+
 - [`Fix`] Standardize `DefaultMaxGasAmount` from 1,000,000 to 2,000,000 gas units to match v2 and the TypeScript/Rust SDKs
 - [`Fix`] A zero-value or nil `crypto.MultiKeySigner` (not built with `NewMultiKeySigner`) now returns an error from `Sign` / `SignMessage` and nil from `SimulationAuthenticator` / `AuthKey` / `PubKey`, instead of producing an authenticator with no public key and an all-zero address
-
-# v1.15.0 (12/8/2026)
-
 - [`Feature`] Add SLH-DSA-SHA2-128s (post-quantum, AIP-137) signature support to the v1 module, modeled on aptos-ts-sdk#802 and aligned with aptos-ts-sdk#1000 and aptos-ts-sdk#1003, and align v2 to match
   - `crypto.SlhDsaSha2128sPrivateKey` / `SlhDsaSha2128sPublicKey` / `SlhDsaSha2128sSignature` (48-byte seed-triple private key, 32-byte public key, 7,856-byte signature) via `github.com/cloudflare/circl/sign/slhdsa`, with deterministic signing
   - `AnyPublicKey` variant 5 and `AnySignature` variant 4, usable with `SingleSigner`, `MultiKey`, multi-agent and fee-payer authenticators; address derived as the SingleKey auth key (including via `AuthenticationKey.FromPublicKey`)
