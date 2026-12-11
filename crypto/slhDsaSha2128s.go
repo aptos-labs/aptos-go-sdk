@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"reflect"
+	"sync"
 	"unsafe"
 
 	"github.com/aptos-labs/aptos-go-sdk/bcs"
@@ -54,8 +55,15 @@ const (
 // Implements:
 //   - [MessageSigner]
 //   - [CryptoMaterial]
+//
+// The SDK's methods guard Inner with a mutex, so Clear / FromBytes are race-free against
+// SignMessage / Bytes / PublicKey. Do not read or write Inner directly while the key is
+// in concurrent use, and do not copy the key by value.
 type SlhDsaSha2128sPrivateKey struct {
 	Inner slhdsa.PrivateKey // Inner is the underlying FIPS 205 private key
+
+	// mu guards Inner against concurrent Clear/FromBytes while signing or reading.
+	mu sync.RWMutex
 }
 
 // SlhDsaPrivateKey is an alias for [SlhDsaSha2128sPrivateKey].
@@ -102,7 +110,17 @@ func slhDsaPrivateKeyFromThreeSeeds(threeSeeds []byte) (slhdsa.PrivateKey, error
 }
 
 func (key *SlhDsaSha2128sPrivateKey) isInitialized() bool {
-	if key == nil || key.Inner.ID != slhdsa.SHA2_128s {
+	if key == nil {
+		return false
+	}
+	key.mu.RLock()
+	defer key.mu.RUnlock()
+	return key.isInitializedLocked()
+}
+
+// isInitializedLocked must be called with key.mu held (read or write).
+func (key *SlhDsaSha2128sPrivateKey) isInitializedLocked() bool {
+	if key.Inner.ID != slhdsa.SHA2_128s {
 		return false
 	}
 	full, err := key.Inner.MarshalBinary()
@@ -140,7 +158,12 @@ func zeroSlhDsaPrivateKey(k *slhdsa.PrivateKey) {
 // Implements:
 //   - [MessageSigner]
 func (key *SlhDsaSha2128sPrivateKey) SignMessage(msg []byte) (Signature, error) {
-	if !key.isInitialized() {
+	if key == nil {
+		return nil, errors.New("SLH-DSA-SHA2-128s private key is not initialized")
+	}
+	key.mu.RLock()
+	defer key.mu.RUnlock()
+	if !key.isInitializedLocked() {
 		return nil, errors.New("SLH-DSA-SHA2-128s private key is not initialized")
 	}
 	sigBytes, err := slhdsa.SignDeterministic(&key.Inner, slhdsa.NewMessage(msg), nil)
@@ -172,7 +195,12 @@ func (key *SlhDsaSha2128sPrivateKey) VerifyingKey() VerifyingKey {
 
 // PublicKey returns the [SlhDsaSha2128sPublicKey] associated with the private key.
 func (key *SlhDsaSha2128sPrivateKey) PublicKey() *SlhDsaSha2128sPublicKey {
-	if !key.isInitialized() {
+	if key == nil {
+		return &SlhDsaSha2128sPublicKey{}
+	}
+	key.mu.RLock()
+	defer key.mu.RUnlock()
+	if !key.isInitializedLocked() {
 		return &SlhDsaSha2128sPublicKey{}
 	}
 	return &SlhDsaSha2128sPublicKey{Inner: key.Inner.PublicKey()}
@@ -187,7 +215,12 @@ func (key *SlhDsaSha2128sPrivateKey) PublicKey() *SlhDsaSha2128sPublicKey {
 // Implements:
 //   - [CryptoMaterial]
 func (key *SlhDsaSha2128sPrivateKey) Bytes() []byte {
-	if !key.isInitialized() {
+	if key == nil {
+		return nil
+	}
+	key.mu.RLock()
+	defer key.mu.RUnlock()
+	if !key.isInitializedLocked() {
 		return nil
 	}
 	full, err := key.Inner.MarshalBinary()
@@ -220,7 +253,7 @@ func (key *SlhDsaSha2128sPrivateKey) FromBytes(input []byte) error {
 		if err != nil {
 			return err
 		}
-		key.Inner = priv
+		key.setInner(priv)
 		return nil
 	case SlhDsaSha2128sSecretKeyLength:
 		priv, err := slhDsaPrivateKeyFromThreeSeeds(parsed[:SlhDsaSha2128sPrivateKeyLength])
@@ -235,11 +268,18 @@ func (key *SlhDsaSha2128sPrivateKey) FromBytes(input []byte) error {
 		if !bytes.Equal(full, parsed) {
 			return errors.New("invalid SLH-DSA-SHA2-128s secret key: PK root does not match the seeds")
 		}
-		key.Inner = priv
+		key.setInner(priv)
 		return nil
 	default:
 		return fmt.Errorf("invalid SLH-DSA-SHA2-128s private key size %d, expected %d (or %d for a full secret key)", len(parsed), SlhDsaSha2128sPrivateKeyLength, SlhDsaSha2128sSecretKeyLength)
 	}
+}
+
+// setInner replaces the key material under the write lock.
+func (key *SlhDsaSha2128sPrivateKey) setInner(priv slhdsa.PrivateKey) {
+	key.mu.Lock()
+	defer key.mu.Unlock()
+	key.Inner = priv
 }
 
 // ToHex returns the hex string representation of the private key, with a leading 0x
@@ -296,6 +336,8 @@ func (key *SlhDsaSha2128sPrivateKey) Clear() {
 	if key == nil {
 		return
 	}
+	key.mu.Lock()
+	defer key.mu.Unlock()
 	zeroSlhDsaPrivateKey(&key.Inner)
 	key.Inner = slhdsa.PrivateKey{}
 }

@@ -5,32 +5,46 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+
+	"github.com/aptos-labs/aptos-go-sdk/bcs"
 )
+
+// MaxTransactionSizeBytes is the maximum size of a BCS-encoded signed transaction
+// accepted by Aptos nodes (64 KiB).
+const MaxTransactionSizeBytes = 64 * 1024
+
+// ErrTransactionTooLarge is returned when a signed transaction, or a signer's
+// authenticator on its own, would exceed [MaxTransactionSizeBytes].
+var ErrTransactionTooLarge = errors.New("transaction too large")
 
 // region MultiKeySigner
 
 // MultiKeySigner signs for a [MultiKey] account (e.g. a mixed Ed25519 + SLH-DSA-SHA2-128s
 // account) with the private keys it holds.
 //
-// Every held key signs, so at least [MultiKey.SignaturesRequired] keys must be provided.
-// Use it with NewAccountFromSigner to get an account whose address is the MultiKey
+// Exactly [MultiKey.SignaturesRequired] of the held keys sign (so at least that many keys
+// must be provided): non-SLH-DSA keys are preferred, since SLH-DSA-SHA2-128s signatures
+// are 7,856 bytes, then lower key indices. [MultiKeySigner.SimulationAuthenticator] uses
+// the same keys. Use it with NewAccountFromSigner to get an account whose address is the MultiKey
 // authentication key.
 //
 // Implements:
 //   - [Signer]
 type MultiKeySigner struct {
 	publicKey *MultiKey
-	indices   []uint8                 // sorted key indices of the held signers
-	signers   map[uint8]*SingleSigner // index in publicKey.PubKeys -> signer
+	indices   []uint8                 // sorted key indices of the signers that sign (SignaturesRequired of them)
+	signers   map[uint8]*SingleSigner // index in publicKey.PubKeys -> signer, for the indices above
 }
 
 // NewMultiKeySigner creates a [MultiKeySigner] for publicKey from signers keyed by their
 // index in publicKey.PubKeys, e.g. [*Ed25519PrivateKey], [*Secp256k1PrivateKey] or
 // [*SlhDsaSha2128sPrivateKey] (each is signed with as a SingleKey [AnySignature]).
 //
+// Only SignaturesRequired of the signers are used to sign (see [MultiKeySigner]).
+//
 // Returns an error if publicKey is invalid, an index is out of range, a signer's public
-// key does not match the key at its index, or fewer than SignaturesRequired signers are
-// given.
+// key does not match the key at its index, fewer than SignaturesRequired signers are
+// given, or the resulting authenticator alone would exceed [MaxTransactionSizeBytes].
 func NewMultiKeySigner(publicKey *MultiKey, signers map[uint8]MessageSigner) (*MultiKeySigner, error) {
 	if publicKey == nil {
 		return nil, errors.New("multi key signer: public key is nil")
@@ -46,11 +60,9 @@ func NewMultiKeySigner(publicKey *MultiKey, signers map[uint8]MessageSigner) (*M
 		return nil, fmt.Errorf("multi key signer: %d signers given but %d signatures are required", len(signers), publicKey.SignaturesRequired)
 	}
 
-	out := &MultiKeySigner{
-		publicKey: publicKey,
-		indices:   make([]uint8, 0, len(signers)),
-		signers:   make(map[uint8]*SingleSigner, len(signers)),
-	}
+	held := make(map[uint8]*SingleSigner, len(signers))
+	isSlhDsa := make(map[uint8]bool, len(signers))
+	candidates := make([]uint8, 0, len(signers))
 	for index, signer := range signers {
 		if int(index) >= numKeys {
 			return nil, fmt.Errorf("multi key signer: index %d out of range for %d public keys", index, numKeys)
@@ -67,10 +79,45 @@ func NewMultiKeySigner(publicKey *MultiKey, signers map[uint8]MessageSigner) (*M
 		if expected == nil || !bytes.Equal(pubKey.Bytes(), expected.Bytes()) {
 			return nil, fmt.Errorf("multi key signer: signer public key does not match public key at index %d", index)
 		}
-		out.signers[index] = single
-		out.indices = append(out.indices, index)
+		held[index] = single
+		isSlhDsa[index] = pubKey.Variant == AnyPublicKeyVariantSlhDsaSha2128s
+		candidates = append(candidates, index)
 	}
-	sort.Slice(out.indices, func(i, j int) bool { return out.indices[i] < out.indices[j] })
+
+	// Sign with only SignaturesRequired keys: prefer small (non-SLH-DSA) signatures, then
+	// lower indices, so the authenticator is as small as possible and deterministic.
+	sort.Slice(candidates, func(i, j int) bool {
+		a, b := candidates[i], candidates[j]
+		if isSlhDsa[a] != isSlhDsa[b] {
+			return !isSlhDsa[a]
+		}
+		return a < b
+	})
+	chosen := candidates[:publicKey.SignaturesRequired]
+	sort.Slice(chosen, func(i, j int) bool { return chosen[i] < chosen[j] })
+
+	out := &MultiKeySigner{
+		publicKey: publicKey,
+		indices:   chosen,
+		signers:   make(map[uint8]*SingleSigner, len(chosen)),
+	}
+	for _, index := range chosen {
+		out.signers[index] = held[index]
+	}
+
+	// Reject signers whose authenticator alone cannot fit in a transaction (e.g. 9 or
+	// more required SLH-DSA keys). Empty signatures have the same encoded size.
+	sim := out.SimulationAuthenticator()
+	if sim == nil {
+		return nil, errors.New("multi key signer: failed to build authenticator")
+	}
+	authBytes, err := bcs.Serialize(sim)
+	if err != nil {
+		return nil, fmt.Errorf("multi key signer: failed to serialize authenticator: %w", err)
+	}
+	if len(authBytes) > MaxTransactionSizeBytes {
+		return nil, fmt.Errorf("multi key signer: %w: authenticator alone is %d bytes, maximum transaction size is %d bytes", ErrTransactionTooLarge, len(authBytes), MaxTransactionSizeBytes)
+	}
 	return out, nil
 }
 
@@ -83,7 +130,7 @@ func (s *MultiKeySigner) initialized() bool {
 	return s != nil && s.publicKey != nil && len(s.indices) > 0
 }
 
-// SignMessage signs msg with every held key and returns a [*MultiKeySignature].
+// SignMessage signs msg with SignaturesRequired of the held keys (see [MultiKeySigner]) and returns a [*MultiKeySignature].
 func (s *MultiKeySigner) SignMessage(msg []byte) (Signature, error) {
 	if !s.initialized() {
 		return nil, errUninitializedMultiKeySigner
@@ -100,7 +147,13 @@ func (s *MultiKeySigner) SignMessage(msg []byte) (Signature, error) {
 		}
 		indexed = append(indexed, IndexedAnySignature{Index: index, Signature: anySig})
 	}
-	return NewMultiKeySignature(indexed)
+	return s.newSignature(indexed)
+}
+
+// newSignature builds a MultiKeySignature with a bitmap sized to the number of public
+// keys, matching aptos-core and the v2 SDK.
+func (s *MultiKeySigner) newSignature(indexed []IndexedAnySignature) (*MultiKeySignature, error) {
+	return NewMultiKeySignatureWithNumKeys(uint8(len(s.publicKey.PubKeys)), indexed) //nolint:gosec // bounded by MaxMultiKeySignatures in NewMultiKeySigner
 }
 
 // Sign signs msg and returns a MultiKey [AccountAuthenticator].
@@ -123,7 +176,7 @@ func (s *MultiKeySigner) Sign(msg []byte) (*AccountAuthenticator, error) {
 }
 
 // SimulationAuthenticator returns a MultiKey [AccountAuthenticator] with empty signatures
-// from every held key, for transaction simulation.
+// from the same keys that [MultiKeySigner.SignMessage] signs with, for transaction simulation.
 //
 // Implements:
 //   - [Signer]
@@ -135,7 +188,7 @@ func (s *MultiKeySigner) SimulationAuthenticator() *AccountAuthenticator {
 	for _, index := range s.indices {
 		indexed = append(indexed, IndexedAnySignature{Index: index, Signature: s.signers[index].EmptySignature()})
 	}
-	sig, err := NewMultiKeySignature(indexed)
+	sig, err := s.newSignature(indexed)
 	if err != nil {
 		return nil
 	}
