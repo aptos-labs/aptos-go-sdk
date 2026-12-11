@@ -115,6 +115,7 @@ func TestFakeClient_BuildTransaction(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, sender, txn.Sender)
 	assert.Equal(t, uint64(10), txn.SequenceNumber)
+	assert.Equal(t, aptos.DefaultMaxGasAmount, txn.MaxGasAmount)
 	assert.Equal(t, uint8(4), txn.ChainID)
 }
 

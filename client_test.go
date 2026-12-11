@@ -123,7 +123,7 @@ func setupIntegrationTest(t *testing.T, createAccount CreateSigner) (*Client, Tr
 	account, err := createAccount()
 	require.NoError(t, err)
 
-	// Fund the account with 1 APT
+	// Fund the account with 10 APT
 	err = client.Fund(account.AccountAddress(), fundAmount)
 	require.NoError(t, err)
 
