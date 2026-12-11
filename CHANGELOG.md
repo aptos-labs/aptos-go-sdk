@@ -5,6 +5,8 @@ adheres to the format set out by [Keep a Changelog](https://keepachangelog.com/e
 
 # Unreleased
 
+# v1.15.0 (12/11/2026)
+
 - [`Breaking`] [`Security`] Private keys (`crypto.Ed25519PrivateKey`, `Secp256k1PrivateKey`, `SlhDsaSha2128sPrivateKey`) now refuse `encoding/json` and `encoding/gob`: `MarshalJSON` / `GobEncode` return `crypto.ErrPrivateKeyNotSerializable` instead of writing the seed (e.g. `json.Marshal(aptos.NewEd25519Account())` printed the base64 Ed25519 seed via the exported `Account.Signer`, and gob wrote SLH-DSA seeds). Export keys deliberately with `ToAIP80` / `ToHex` / `Bytes`; BCS and AIP-80 are unchanged
 - [`Security`] `MultiKey.Verify` now enforces the aptos-core rules (`0 < SignaturesRequired <= len(PubKeys) <= 32`, at least one signature, set bits == signatures >= `SignaturesRequired`, highest set bit < `len(PubKeys)`); a `MultiKey` with `SignaturesRequired` 0 previously verified an empty signature as valid
 - [`Breaking`] `crypto.MultiKeySigner` now signs with exactly `SignaturesRequired` of the held keys (non-SLH-DSA keys first, since SLH-DSA-SHA2-128s signatures are 7,856 bytes, then by index) instead of every held key; `SimulationAuthenticator` uses the same keys. `NewMultiKeySigner` rejects signers whose authenticator alone would exceed 64 KiB (e.g. 9+ required SLH-DSA keys) with `crypto.ErrTransactionTooLarge`
@@ -14,9 +16,6 @@ adheres to the format set out by [Keep a Changelog](https://keepachangelog.com/e
 - [`Security`] `SlhDsaSha2128sPrivateKey` now guards its key material with a mutex (like v2), so `Clear` / `FromBytes` are race-free against `SignMessage` / `Bytes` / `PublicKey`
 - [`Fix`] Standardize `DefaultMaxGasAmount` from 1,000,000 to 2,000,000 gas units to match v2 and the TypeScript/Rust SDKs
 - [`Fix`] A zero-value or nil `crypto.MultiKeySigner` (not built with `NewMultiKeySigner`) now returns an error from `Sign` / `SignMessage` and nil from `SimulationAuthenticator` / `AuthKey` / `PubKey`, instead of producing an authenticator with no public key and an all-zero address
-
-# v1.15.0 (12/8/2026)
-
 - [`Feature`] Add SLH-DSA-SHA2-128s (post-quantum, AIP-137) signature support to the v1 module, modeled on aptos-ts-sdk#802 and aligned with aptos-ts-sdk#1000 and aptos-ts-sdk#1003, and align v2 to match
   - `crypto.SlhDsaSha2128sPrivateKey` / `SlhDsaSha2128sPublicKey` / `SlhDsaSha2128sSignature` (48-byte seed-triple private key, 32-byte public key, 7,856-byte signature) via `github.com/cloudflare/circl/sign/slhdsa`, with deterministic signing
   - `AnyPublicKey` variant 5 and `AnySignature` variant 4, usable with `SingleSigner`, `MultiKey`, multi-agent and fee-payer authenticators; address derived as the SingleKey auth key (including via `AuthenticationKey.FromPublicKey`)
