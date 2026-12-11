@@ -64,15 +64,26 @@ func (txn *RawTransaction) SignedTransaction(sender crypto.Signer) (*SignedTrans
 }
 
 // SignedTransactionWithAuthenticator signs the sender only signed transaction
+//
+// Returns an error wrapping [ErrTransactionTooLarge] if the signed transaction would exceed
+// [MaxTransactionSizeBytes].
 func (txn *RawTransaction) SignedTransactionWithAuthenticator(auth *crypto.AccountAuthenticator) (*SignedTransaction, error) {
 	txnAuth, err := NewTransactionAuthenticator(auth)
 	if err != nil {
 		return nil, err
 	}
-	return &SignedTransaction{
+	signed := &SignedTransaction{
 		Transaction:   txn,
 		Authenticator: txnAuth,
-	}, nil
+	}
+	// Only the size is enforced here; serialization errors (e.g. incomplete fields)
+	// are reported when the transaction is encoded, as before.
+	if txnBytes, err := bcs.Serialize(signed); err == nil {
+		if err := checkSignedTransactionSize(len(txnBytes)); err != nil {
+			return nil, err
+		}
+	}
+	return signed, nil
 }
 
 // region RawTransaction bcs.Struct

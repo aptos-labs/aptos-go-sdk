@@ -258,6 +258,11 @@ var SlhDsaPrivateKeyFromDerivationPath = crypto.SlhDsaPrivateKeyFromDerivationPa
 // SlhDsaSha2128sPrivateKeyFromDerivationPath is an alias for SlhDsaPrivateKeyFromDerivationPath.
 var SlhDsaSha2128sPrivateKeyFromDerivationPath = crypto.SlhDsaPrivateKeyFromDerivationPath
 
+// ErrPrivateKeyNotSerializable is returned by MarshalJSON and GobEncode on every private
+// key type: private keys refuse encoding/json and encoding/gob so they are never
+// serialized by accident. Export a key deliberately with ToAIP80, ToHex or Bytes.
+var ErrPrivateKeyNotSerializable = crypto.ErrPrivateKeyNotSerializable
+
 // NewSingleSigner wraps a MessageSigner for transaction signing.
 // Use this for Secp256k1 keys or when you want to use SingleKeyScheme.
 var NewSingleSigner = crypto.NewSingleSigner

@@ -800,10 +800,10 @@ func SignTransaction(signer Signer, txn *RawTransaction) (*SignedTransaction, er
 	// Wrap the account authenticator in a transaction authenticator
 	txnAuth := &SingleSenderAuthenticator{Sender: auth}
 
-	return &SignedTransaction{
+	return enforceSignedTransactionSize(&SignedTransaction{
 		Transaction:   txn,
 		Authenticator: txnAuth,
-	}, nil
+	})
 }
 
 // SimulationAuthenticator creates an authenticator for simulation.
@@ -835,10 +835,10 @@ func NewFeePayerSignedTransaction(
 		FeePayerAuth:             feePayerAuth,
 	}
 
-	return &SignedTransaction{
+	return enforceSignedTransactionSize(&SignedTransaction{
 		Transaction:   rawTxn,
 		Authenticator: auth,
-	}, nil
+	})
 }
 
 // NewMultiAgentSignedTransaction creates a signed transaction with multi-agent authentication.
@@ -854,10 +854,10 @@ func NewMultiAgentSignedTransaction(
 		SecondarySigners:         secondarySigners,
 	}
 
-	return &SignedTransaction{
+	return enforceSignedTransactionSize(&SignedTransaction{
 		Transaction:   rawTxn,
 		Authenticator: auth,
-	}, nil
+	})
 }
 
 // NewSingleSenderSignedTransaction creates a signed transaction with single sender authentication.
@@ -869,10 +869,10 @@ func NewSingleSenderSignedTransaction(
 		Sender: sender,
 	}
 
-	return &SignedTransaction{
+	return enforceSignedTransactionSize(&SignedTransaction{
 		Transaction:   rawTxn,
 		Authenticator: auth,
-	}, nil
+	})
 }
 
 // SignFeePayerTransaction signs a fee payer transaction with the sender and fee payer signers.

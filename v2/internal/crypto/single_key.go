@@ -3,7 +3,7 @@ package crypto
 import (
 	"errors"
 	"fmt"
-	"sync"
+	"reflect"
 
 	"github.com/aptos-labs/aptos-go-sdk/v2/internal/bcs"
 	"github.com/aptos-labs/aptos-go-sdk/v2/internal/util"
@@ -14,7 +14,9 @@ import (
 // SingleSigner uses the SingleKeyScheme for address derivation, which supports
 // multiple key types including Ed25519 and Secp256k1.
 //
-// SingleSigner is safe for concurrent use. Cached values are protected by a mutex.
+// SingleSigner is safe for concurrent use as long as the wrapped key is. It does
+// not cache the public or authentication key, so they always reflect the wrapped
+// key's current state.
 //
 // Example:
 //
@@ -25,12 +27,6 @@ import (
 // Implements [Signer].
 type SingleSigner struct {
 	inner MessageSigner
-
-	// mu protects cached values for concurrent access
-	mu sync.RWMutex
-	// Cached values to avoid repeated computation
-	cachedPubKey  *AnyPublicKey
-	cachedAuthKey *AuthenticationKey
 }
 
 // NewSingleSigner creates a new SingleSigner from a MessageSigner.
@@ -114,59 +110,35 @@ func (s *SingleSigner) SimulationAuthenticator() *AccountAuthenticator {
 }
 
 // AuthKey returns the AuthenticationKey derived from this signer.
-// The result is cached after the first call. Thread-safe.
+//
+// It is derived from the wrapped key on every call (not cached), so it stays
+// correct if the key is later loaded with FromBytes or wiped with Clear; an
+// uninitialized key yields the all-zero authentication key.
 //
 // Implements [Signer].
 func (s *SingleSigner) AuthKey() *AuthenticationKey {
-	s.mu.RLock()
-	if s.cachedAuthKey != nil {
-		cached := s.cachedAuthKey
-		s.mu.RUnlock()
-		return cached
-	}
-	s.mu.RUnlock()
-
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	// Double-check after acquiring write lock
-	if s.cachedAuthKey != nil {
-		return s.cachedAuthKey
-	}
 	out := &AuthenticationKey{}
-	out.FromPublicKey(s.pubKeyLocked())
-	s.cachedAuthKey = out
+	out.FromPublicKey(s.anyPublicKey())
 	return out
 }
 
 // PubKey returns the AnyPublicKey for this signer.
-// The result is cached after the first call to avoid repeated computation. Thread-safe.
+//
+// It is derived from the wrapped key on every call (not cached): the wrapped
+// SDK key types cache or embed their own public key, so this is cheap, and it
+// cannot go stale when the key is loaded with FromBytes or wiped with Clear.
 //
 // Implements [Signer].
 func (s *SingleSigner) PubKey() PublicKey {
-	s.mu.RLock()
-	if s.cachedPubKey != nil {
-		cached := s.cachedPubKey
-		s.mu.RUnlock()
-		return cached
-	}
-	s.mu.RUnlock()
-
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.pubKeyLocked()
+	return s.anyPublicKey()
 }
 
-// pubKeyLocked returns the public key, must be called with mu held.
-func (s *SingleSigner) pubKeyLocked() *AnyPublicKey {
-	if s.cachedPubKey != nil {
-		return s.cachedPubKey
-	}
-	innerPubKey := s.inner.VerifyingKey()
-	s.cachedPubKey = &AnyPublicKey{
+// anyPublicKey wraps the inner signer's verifying key as an AnyPublicKey.
+func (s *SingleSigner) anyPublicKey() *AnyPublicKey {
+	return &AnyPublicKey{
 		Variant: s.publicKeyVariant(),
-		PubKey:  innerPubKey,
+		PubKey:  s.inner.VerifyingKey(),
 	}
-	return s.cachedPubKey
 }
 
 // EmptySignature returns an empty AnySignature for simulation.
@@ -338,6 +310,10 @@ func (key *AnyPublicKey) FromHex(hexStr string) error {
 //
 // Implements [bcs.Marshaler].
 func (key *AnyPublicKey) MarshalBCS(ser *bcs.Serializer) {
+	if key == nil || isNilValue(key.PubKey) {
+		ser.SetError(errors.New("AnyPublicKey is not initialized"))
+		return
+	}
 	ser.Uleb128(uint32(key.Variant))
 	ser.Struct(key.PubKey)
 }
@@ -429,6 +405,10 @@ func (e *AnySignature) FromHex(hexStr string) error {
 //
 // Implements [bcs.Marshaler].
 func (e *AnySignature) MarshalBCS(ser *bcs.Serializer) {
+	if e == nil || isNilValue(e.Signature) {
+		ser.SetError(errors.New("AnySignature is not initialized"))
+		return
+	}
 	ser.Uleb128(uint32(e.Variant))
 	ser.Struct(e.Signature)
 }
@@ -497,6 +477,10 @@ func (ea *SingleKeyAuthenticator) Verify(msg []byte) bool {
 //
 // Implements [bcs.Marshaler].
 func (ea *SingleKeyAuthenticator) MarshalBCS(ser *bcs.Serializer) {
+	if ea == nil || ea.PubKey == nil || ea.Sig == nil {
+		ser.SetError(errors.New("SingleKeyAuthenticator is not initialized"))
+		return
+	}
 	ser.Struct(ea.PubKey)
 	ser.Struct(ea.Sig)
 }
@@ -512,4 +496,20 @@ func (ea *SingleKeyAuthenticator) UnmarshalBCS(des *bcs.Deserializer) {
 	}
 	ea.Sig = &AnySignature{}
 	des.Struct(ea.Sig)
+}
+
+// isNilValue reports whether v is nil or an interface holding a typed nil
+// pointer (e.g. a VerifyingKey holding a nil *Ed25519PublicKey), which would
+// otherwise panic when serialized.
+func isNilValue(v any) bool {
+	if v == nil {
+		return true
+	}
+	rv := reflect.ValueOf(v)
+	switch rv.Kind() {
+	case reflect.Pointer, reflect.Interface, reflect.Map, reflect.Slice, reflect.Func, reflect.Chan:
+		return rv.IsNil()
+	default:
+		return false
+	}
 }
