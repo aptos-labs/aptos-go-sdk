@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/aptos-labs/aptos-go-sdk/v2/internal/bcs"
+	"github.com/aptos-labs/aptos-go-sdk/v2/internal/crypto"
 )
 
 // This file is the public BCS byte API for transactions. It lets callers move
@@ -73,6 +74,50 @@ func (txn *SignedTransaction) Bytes() ([]byte, error) {
 		return nil, errors.New("nil signed transaction")
 	}
 	return bcs.Serialize(txn)
+}
+
+// MaxTransactionSizeBytes is the maximum size of a BCS-encoded [SignedTransaction]
+// accepted by Aptos nodes (64 KiB).
+const MaxTransactionSizeBytes = crypto.MaxTransactionSizeBytes
+
+// ErrTransactionTooLarge is returned when a [SignedTransaction] would exceed
+// [MaxTransactionSizeBytes] (e.g. a MultiKey authenticator with many SLH-DSA
+// signatures), or when a [MultiKeySigner]'s authenticator alone would.
+var ErrTransactionTooLarge = crypto.ErrTransactionTooLarge
+
+// checkSignedTransactionSize returns [ErrTransactionTooLarge] if size bytes
+// exceeds [MaxTransactionSizeBytes].
+func checkSignedTransactionSize(size int) error {
+	if size > MaxTransactionSizeBytes {
+		return fmt.Errorf("%w: signed transaction is %d bytes, maximum is %d bytes", ErrTransactionTooLarge, size, MaxTransactionSizeBytes)
+	}
+	return nil
+}
+
+// CheckSize returns an error wrapping [ErrTransactionTooLarge] if the
+// BCS-encoded transaction exceeds [MaxTransactionSizeBytes], or the
+// serialization error if it cannot be encoded. It is checked by
+// [SignTransaction], the New*SignedTransaction constructors and on submit.
+func (txn *SignedTransaction) CheckSize() error {
+	txnBytes, err := txn.Bytes()
+	if err != nil {
+		return err
+	}
+	return checkSignedTransactionSize(len(txnBytes))
+}
+
+// enforceSignedTransactionSize is used by the signed transaction constructors:
+// it rejects oversized transactions but leaves serialization errors (e.g.
+// incomplete fields) to be reported when the transaction is encoded, as before.
+func enforceSignedTransactionSize(txn *SignedTransaction) (*SignedTransaction, error) {
+	txnBytes, err := txn.Bytes()
+	if err != nil {
+		return txn, nil //nolint:nilerr // serialization errors surface on encode/submit
+	}
+	if err := checkSignedTransactionSize(len(txnBytes)); err != nil {
+		return nil, err
+	}
+	return txn, nil
 }
 
 // SignedTransactionFromBytes parses a BCS-encoded signed transaction, as

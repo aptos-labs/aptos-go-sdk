@@ -432,6 +432,9 @@ func (c *nodeClient) SubmitTransaction(ctx context.Context, signed *SignedTransa
 	if err != nil {
 		return nil, fmt.Errorf("failed to serialize transaction: %w", err)
 	}
+	if err := checkSignedTransactionSize(len(txnBytes)); err != nil {
+		return nil, err
+	}
 
 	var result SubmitResult
 	if err := c.postBCS(ctx, "transactions", txnBytes, &result); err != nil {
@@ -789,10 +792,14 @@ func (c *nodeClient) BatchSubmitTransaction(ctx context.Context, signed []*Signe
 	// Serialize all transactions
 	ser := bcs.NewSerializer()
 	ser.Uleb128(uint32(len(signed)))
-	for _, txn := range signed {
+	for i, txn := range signed {
+		start := len(ser.ToBytes())
 		txn.MarshalBCS(ser)
 		if ser.Error() != nil {
 			return nil, fmt.Errorf("failed to serialize transaction: %w", ser.Error())
+		}
+		if err := checkSignedTransactionSize(len(ser.ToBytes()) - start); err != nil {
+			return nil, fmt.Errorf("transaction %d: %w", i, err)
 		}
 	}
 
