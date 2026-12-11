@@ -5,6 +5,8 @@ adheres to the format set out by [Keep a Changelog](https://keepachangelog.com/e
 
 # Unreleased
 
+- [`Fix`] A zero-value or nil `crypto.MultiKeySigner` (not built with `NewMultiKeySigner`) now returns an error from `Sign` / `SignMessage` and nil from `SimulationAuthenticator` / `AuthKey` / `PubKey`, instead of producing an authenticator with no public key and an all-zero address
+
 # v1.15.0 (12/8/2026)
 
 - [`Feature`] Add SLH-DSA-SHA2-128s (post-quantum, AIP-137) signature support to the v1 module, modeled on aptos-ts-sdk#802 and aligned with aptos-ts-sdk#1000 and aptos-ts-sdk#1003, and align v2 to match
