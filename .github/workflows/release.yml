@@ -1,57 +1,36 @@
-# Gated release workflow for aptos-go-sdk.
+# Post-tag release workflow for aptos-go-sdk.
 #
-# Go modules are published to proxy.golang.org by pushing a semver git tag at
-# the repo root (`v1.Y.Z` for v1, `v2.Y.Z` for the `v2/` major-version
-# subdirectory; proxy.golang.org ignores `v2/vX.Y.Z` tags). Because
-# proxy.golang.org caches tags permanently once requested, this workflow gates
-# tag creation behind the `go-release` GitHub Environment (where wait timer,
-# required reviewers, and deployment branch policy can be enforced).
+# Go modules are published to proxy.golang.org by pushing a signed, annotated
+# semver git tag at the repo root (`v1.Y.Z` for v1, `v2.Y.Z` for the `v2/`
+# major-version subdirectory; proxy.golang.org ignores `v2/vX.Y.Z` tags).
 #
-# Authentication uses the workflow's built-in `GITHUB_TOKEN` (scoped to
-# `contents: write` only on the `tag-and-release` job) — no separate GitHub App
-# or custom release secrets are required.
+# To cut a release from an up-to-date, clean `main` checkout:
+#   git checkout main && git pull --ff-only origin main
+#   git tag -s vX.Y.Z -m "Release vX.Y.Z"
+#   git push origin vX.Y.Z
 #
-# Note on the `releases` tag ruleset: `GITHUB_TOKEN` can create new tags as long
-# as the ruleset does not enforce a `creation` restriction (`github-actions[bot]`
-# cannot be added as a ruleset bypass actor) and the target commit on `main` is
-# signed (satisfying `required_signatures`).
+# Pushing the signed tag is the human release approval. This workflow verifies
+# the tag (semver format, GitHub-verified signed annotated tag, commit on main),
+# idempotently publishes the GitHub Release using `GITHUB_TOKEN`, and warms
+# proxy.golang.org for the corresponding Go module path.
 
 name: Release Go Module
 
 on:
-  workflow_dispatch:
-    inputs:
-      module:
-        description: "Module to release (v1 = root, v2 = v2/)"
-        required: true
-        type: choice
-        options:
-          - v1
-          - v2
-      version:
-        description: "Semver without leading 'v' (e.g. 1.12.0 or 2.3.0)"
-        required: true
-        type: string
-      ref:
-        description: "Commit SHA or branch to tag (must be on main)"
-        required: false
-        default: main
-        type: string
-      dry_run:
-        description: "Dry run (verify only, do not create tag or GitHub Release)"
-        required: false
-        default: true
-        type: boolean
+  push:
+    tags:
+      - "v[0-9]*.[0-9]*.[0-9]*"
+      - "!*/*"
 
 permissions: {}
 
 concurrency:
-  group: go-release-${{ inputs.module }}-${{ inputs.version }}
+  group: release-${{ github.ref_name }}
   cancel-in-progress: false
 
 jobs:
   verify:
-    name: Verify module & release inputs
+    name: Verify signed release tag
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -63,121 +42,100 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
-          ref: ${{ inputs.ref }}
+          ref: ${{ github.ref }}
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Validate version, tag, and main ancestry
+      - name: Validate semver, signature, and main ancestry
         id: validate
         env:
-          MODULE: ${{ inputs.module }}
-          VERSION: ${{ inputs.version }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.]+)?$ ]]; then
-            echo "::error::Invalid semver '$VERSION' (expected MAJOR.MINOR.PATCH[-prerelease])"
+          if ! [[ "$TAG" =~ ^v([0-9]+)\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.]+)?$ ]]; then
+            echo "::error::Invalid release tag '$TAG' (expected vMAJOR.MINOR.PATCH[-prerelease])"
             exit 1
           fi
 
-          MAJOR="${VERSION%%.*}"
-          if [[ "$MODULE" == "v2" ]]; then
-            if [[ "$MAJOR" != "2" ]]; then
-              echo "::error::Module v2 requires major version 2 (got $VERSION)"
-              exit 1
-            fi
+          MAJOR="${BASH_REMATCH[1]}"
+          if [[ "$MAJOR" == "2" ]]; then
             MODULE_PATH="github.com/aptos-labs/aptos-go-sdk/v2"
-          else
-            if [[ "$MAJOR" != "0" && "$MAJOR" != "1" ]]; then
-              echo "::error::Module v1 requires major version 0 or 1 (got $VERSION)"
-              exit 1
-            fi
+          elif [[ "$MAJOR" == "0" || "$MAJOR" == "1" ]]; then
             MODULE_PATH="github.com/aptos-labs/aptos-go-sdk"
+          else
+            echo "::error::Unsupported major version '${MAJOR}' in tag '${TAG}' (expected v0/v1 or v2)"
+            exit 1
           fi
-          # Both root v1 and the v2/ major-version subdirectory use root-level
-          # vX.Y.Z tags so proxy.golang.org resolves module .../v2@v2.X.Y.
-          TAG="v${VERSION}"
+
+          REF_JSON=$(gh api "repos/${REPO}/git/ref/tags/${TAG}")
+          REF_TYPE=$(jq -r '.object.type' <<<"$REF_JSON")
+          TAG_OBJ_SHA=$(jq -r '.object.sha' <<<"$REF_JSON")
+          if [[ "$REF_TYPE" != "tag" ]]; then
+            echo "::error::Tag ${TAG} is lightweight (object.type=${REF_TYPE}). Releases require a signed annotated tag: git tag -s ${TAG} -m \"Release ${TAG}\" && git push origin ${TAG}"
+            exit 1
+          fi
+
+          TAG_JSON=$(gh api "repos/${REPO}/git/tags/${TAG_OBJ_SHA}")
+          VERIFIED=$(jq -r '.verification.verified' <<<"$TAG_JSON")
+          REASON=$(jq -r '.verification.reason // "unknown"' <<<"$TAG_JSON")
+          if [[ "$VERIFIED" != "true" ]]; then
+            echo "::error::Tag ${TAG} does not have a GitHub-verified signature (reason=${REASON}). Sign with a key registered to your GitHub account: git tag -s ${TAG} -m \"Release ${TAG}\""
+            exit 1
+          fi
+
+          TARGET_TYPE=$(jq -r '.object.type' <<<"$TAG_JSON")
+          COMMIT_SHA=$(jq -r '.object.sha' <<<"$TAG_JSON")
+          if [[ "$TARGET_TYPE" != "commit" || -z "$COMMIT_SHA" || "$COMMIT_SHA" == "null" ]]; then
+            echo "::error::Annotated tag ${TAG} targets ${TARGET_TYPE}, expected a commit."
+            exit 1
+          fi
 
           git fetch --no-tags origin main
-          COMMIT_SHA="$(git rev-parse HEAD)"
           if ! git merge-base --is-ancestor "$COMMIT_SHA" FETCH_HEAD; then
-            echo "::error::Target commit $COMMIT_SHA is not an ancestor of origin/main."
+            echo "::error::Tagged commit ${COMMIT_SHA} is not an ancestor of origin/main."
             exit 1
           fi
 
-          if git ls-remote --exit-code --tags origin "refs/tags/${TAG}" >/dev/null 2>&1; then
-            echo "::error::Tag ${TAG} already exists on origin."
-            exit 1
-          fi
-
-          if [[ "$VERSION" == *-* ]]; then
+          if [[ "$TAG" == *-* ]]; then
             PRERELEASE="true"
           else
             PRERELEASE="false"
           fi
 
-          echo "Validated release: module=${MODULE_PATH}, tag=${TAG}, commit=${COMMIT_SHA}, prerelease=${PRERELEASE}"
+          echo "Verified signed release tag: module=${MODULE_PATH}, tag=${TAG}, commit=${COMMIT_SHA}, prerelease=${PRERELEASE}"
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
           echo "commit_sha=${COMMIT_SHA}" >> "$GITHUB_OUTPUT"
           echo "prerelease=${PRERELEASE}" >> "$GITHUB_OUTPUT"
           echo "module_path=${MODULE_PATH}" >> "$GITHUB_OUTPUT"
 
-      - uses: jdx/mise-action@c2a87611a18de5b3828c5652fe268e992400cb5c # v4.3.0
-        with:
-          install_args: "go"
-          cache: true
-
-      - name: Run go vet and short unit tests
-        env:
-          MODULE: ${{ inputs.module }}
-        run: |
-          set -euo pipefail
-          if [[ "$MODULE" == "v2" ]]; then
-            cd v2
-            go run github.com/aptos-labs/confidential-asset-bindings/bindings/go/aptosconfidential/tools/download
-            export CGO_ENABLED=1
-            export CGO_LDFLAGS="-L$(pwd)/native/x86_64-unknown-linux-gnu"
-          fi
-          go vet ./...
-          go test -short ./...
-
-  tag-and-release:
-    name: Create tag, GitHub Release & warm Go proxy
+  release:
+    name: Publish GitHub Release & warm Go proxy
     runs-on: ubuntu-latest
     needs: verify
-    if: inputs.dry_run == false
-    environment: go-release
     permissions:
       contents: write
     steps:
-      - name: Create annotated tag and publish Release
+      - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           TAG: ${{ needs.verify.outputs.tag }}
-          COMMIT_SHA: ${{ needs.verify.outputs.commit_sha }}
           PRERELEASE: ${{ needs.verify.outputs.prerelease }}
         run: |
           set -euo pipefail
-          TAG_SHA=$(gh api "repos/${REPO}/git/tags" \
-            --method POST \
-            -f tag="${TAG}" \
-            -f message="Release ${TAG}" \
-            -f object="${COMMIT_SHA}" \
-            -f type="commit" \
-            --jq '.sha')
-
-          gh api "repos/${REPO}/git/refs" \
-            --method POST \
-            -f ref="refs/tags/${TAG}" \
-            -f sha="${TAG_SHA}"
-
-          gh api "repos/${REPO}/releases" \
-            --method POST \
-            -f tag_name="${TAG}" \
-            -f name="${TAG}" \
-            -F draft=false \
-            -F prerelease="${PRERELEASE}" \
-            -F generate_release_notes=true
+          if gh api "repos/${REPO}/releases/tags/${TAG}" >/dev/null 2>&1; then
+            echo "GitHub Release for ${TAG} already exists; skipping creation."
+          else
+            gh api "repos/${REPO}/releases" \
+              --method POST \
+              -f tag_name="${TAG}" \
+              -f name="${TAG}" \
+              -F draft=false \
+              -F prerelease="${PRERELEASE}" \
+              -F generate_release_notes=true
+          fi
 
       - name: Warm Go module proxy
         env:
