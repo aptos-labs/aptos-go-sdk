@@ -47,7 +47,9 @@ func TestPrivateKeysRefuseJSONAndGob(t *testing.T) {
 			assert.Empty(t, out)
 
 			// Wrapped in a SingleSigner, whose Signer field is exported.
-			out, err = json.Marshal(NewSingleSigner(key.(MessageSigner)))
+			messageSigner, ok := key.(MessageSigner)
+			require.True(t, ok)
+			out, err = json.Marshal(NewSingleSigner(messageSigner))
 			require.ErrorIs(t, err, ErrPrivateKeyNotSerializable)
 			assert.Empty(t, out)
 
@@ -139,7 +141,8 @@ func TestMultiKeySignerBitmapSizedToNumKeys(t *testing.T) {
 	require.NoError(t, err)
 
 	// 9 keys: the bitmap must be 2 bytes even though only index 0 signs.
-	pubKeys := []*AnyPublicKey{edAny}
+	pubKeys := make([]*AnyPublicKey, 0, 9)
+	pubKeys = append(pubKeys, edAny)
 	for range 8 {
 		pubKeys = append(pubKeys, otherAny)
 	}
