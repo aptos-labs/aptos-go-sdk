@@ -805,6 +805,9 @@ func (rc *NodeClient) SubmitTransaction(signedTxn *SignedTransaction) (*api.Subm
 	if err != nil {
 		return nil, err
 	}
+	if err := checkSignedTransactionSize(len(sblob)); err != nil {
+		return nil, err
+	}
 	bodyReader := bytes.NewReader(sblob)
 	au := rc.baseUrl.JoinPath("transactions")
 	data, err := Post[*api.SubmitTransactionResponse](rc, au.String(), ContentTypeAptosSignedTxnBcs, bodyReader)
@@ -819,6 +822,11 @@ func (rc *NodeClient) SubmitTransaction(signedTxn *SignedTransaction) (*api.Subm
 // It will return the responses in the same order as the input transactions that failed.  If the response is empty, then
 // all transactions succeeded.
 func (rc *NodeClient) BatchSubmitTransaction(signedTxns []*SignedTransaction) (*api.BatchSubmitTransactionResponse, error) {
+	for i, txn := range signedTxns {
+		if err := txn.CheckSize(); err != nil {
+			return nil, fmt.Errorf("transaction %d: %w", i, err)
+		}
+	}
 	sblob, err := bcs.SerializeSequenceOnly(signedTxns)
 	if err != nil {
 		return nil, err

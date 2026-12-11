@@ -1,6 +1,7 @@
 package crypto
 
 import (
+	"errors"
 	"fmt"
 	"sort"
 
@@ -26,8 +27,13 @@ type MultiKey struct {
 
 // region MultiKey VerifyingKey implementation
 
-// Verify verifies the signature against the message
-// This function will return true if the number of verified signatures is greater than or equal to the number of required signatures
+// Verify verifies the signature against the message.
+//
+// Like aptos-core (MultiKey::new and MultiKeyAuthenticator::to_single_key_authenticators),
+// it returns false unless 0 < SignaturesRequired <= len(PubKeys) <= [MaxMultiKeySignatures],
+// the bitmap has at least one bit set, the highest set bit is < len(PubKeys), the number
+// of set bits equals the number of signatures, there are at least SignaturesRequired
+// signatures, and every signature verifies against its public key.
 //
 // Implements:
 //   - [VerifyingKey]
@@ -35,46 +41,43 @@ func (key *MultiKey) Verify(msg []byte, signature Signature) bool {
 	if key == nil {
 		return false
 	}
-	switch sig := signature.(type) {
-	case *MultiKeySignature:
-		if sig == nil {
+	sig, ok := signature.(*MultiKeySignature)
+	if !ok || sig == nil {
+		return false
+	}
+	numKeys := len(key.PubKeys)
+	if numKeys == 0 || numKeys > int(MaxMultiKeySignatures) {
+		return false
+	}
+	if key.SignaturesRequired == 0 || int(key.SignaturesRequired) > numKeys {
+		return false
+	}
+
+	indices := sig.Bitmap.Indices()
+	if len(indices) == 0 || len(indices) != len(sig.Signatures) || len(indices) < int(key.SignaturesRequired) {
+		return false
+	}
+	// Indices are ascending, so checking the last one bounds them all
+	if int(indices[len(indices)-1]) >= numKeys {
+		return false
+	}
+
+	// Convert to individual authenticators, and verify
+	for sigIndex, keyIndex := range indices {
+		if key.PubKeys[keyIndex] == nil || sig.Signatures[sigIndex] == nil {
 			return false
 		}
-		num, err := util.IntToU8(len(sig.Signatures))
+		authenticator := AccountAuthenticator{}
+		err := authenticator.FromKeyAndSignature(key.PubKeys[keyIndex], sig.Signatures[sigIndex])
 		if err != nil {
 			return false
 		}
-		if key.SignaturesRequired > num {
+
+		if !authenticator.Verify(msg) {
 			return false
 		}
-
-		indices := sig.Bitmap.Indices()
-		if len(indices) != len(sig.Signatures) || len(indices) < int(key.SignaturesRequired) {
-			return false
-		}
-
-		// Convert to individual authenticators, and verify
-		for sigIndex, keyIndex := range indices {
-			if int(keyIndex) >= len(key.PubKeys) || sigIndex >= len(sig.Signatures) {
-				return false
-			}
-			if key.PubKeys[keyIndex] == nil || sig.Signatures[sigIndex] == nil {
-				return false
-			}
-			authenticator := AccountAuthenticator{}
-			err := authenticator.FromKeyAndSignature(key.PubKeys[keyIndex], sig.Signatures[sigIndex])
-			if err != nil {
-				return false
-			}
-
-			if !authenticator.Verify(msg) {
-				return false
-			}
-		}
-		return true
-	default:
-		return false
 	}
+	return true
 }
 
 // endregion
@@ -149,6 +152,16 @@ func (key *MultiKey) FromHex(hexStr string) error {
 // Implements:
 //   - [bcs.Marshaler]
 func (key *MultiKey) MarshalBCS(ser *bcs.Serializer) {
+	if key == nil {
+		ser.SetError(errors.New("MultiKey is nil"))
+		return
+	}
+	for i, pk := range key.PubKeys {
+		if pk == nil {
+			ser.SetError(fmt.Errorf("MultiKey public key %d is nil", i))
+			return
+		}
+	}
 	bcs.SerializeSequence(key.PubKeys, ser)
 	ser.U8(key.SignaturesRequired)
 }
@@ -215,8 +228,35 @@ type MultiKeySignature struct {
 	Bitmap     MultiKeyBitmap  // The bitmap of the signatures
 }
 
+// NewMultiKeySignature creates a [MultiKeySignature] from indexed signatures, sorted by index.
+//
+// The bitmap is only as long as needed for the highest index. Prefer
+// [NewMultiKeySignatureWithNumKeys], which sizes the bitmap to the number of public
+// keys like aptos-core (ceil(numKeys/8) bytes), so the encoding matches other SDKs.
 func NewMultiKeySignature(signatures []IndexedAnySignature) (*MultiKeySignature, error) {
-	multiKeySig := &MultiKeySignature{}
+	return newMultiKeySignature(MultiKeyBitmap{}, signatures)
+}
+
+// NewMultiKeySignatureWithNumKeys creates a [MultiKeySignature] from indexed signatures for a
+// [MultiKey] with numKeys public keys. Signatures are sorted by index and the bitmap is
+// ceil(numKeys/8) bytes, matching aptos-core's BitVec::with_num_bits(numKeys).
+//
+// Returns an error if numKeys is 0 or greater than [MaxMultiKeySignatures], or an index
+// is >= numKeys or repeated.
+func NewMultiKeySignatureWithNumKeys(numKeys uint8, signatures []IndexedAnySignature) (*MultiKeySignature, error) {
+	if numKeys == 0 || numKeys > MaxMultiKeySignatures {
+		return nil, fmt.Errorf("number of keys must be in [1, %d], got %d", MaxMultiKeySignatures, numKeys)
+	}
+	for _, sig := range signatures {
+		if sig.Index >= numKeys {
+			return nil, fmt.Errorf("signature index %d out of range for %d keys", sig.Index, numKeys)
+		}
+	}
+	return newMultiKeySignature(*NewMultiKeyBitmap(numKeys), signatures)
+}
+
+func newMultiKeySignature(bitmap MultiKeyBitmap, signatures []IndexedAnySignature) (*MultiKeySignature, error) {
+	multiKeySig := &MultiKeySignature{Bitmap: bitmap}
 
 	// Sort signatures by index
 	// This is necessary because the order of the signatures is not guaranteed
@@ -283,6 +323,16 @@ func (e *MultiKeySignature) FromHex(hexStr string) error {
 // Implements:
 //   - [bcs.Marshaler]
 func (e *MultiKeySignature) MarshalBCS(ser *bcs.Serializer) {
+	if e == nil {
+		ser.SetError(errors.New("MultiKeySignature is nil"))
+		return
+	}
+	for i, sig := range e.Signatures {
+		if sig == nil {
+			ser.SetError(fmt.Errorf("MultiKeySignature signature %d is nil", i))
+			return
+		}
+	}
 	bcs.SerializeSequence(e.Signatures, ser)
 	e.Bitmap.MarshalBCS(ser)
 }
@@ -360,6 +410,9 @@ func (ea *MultiKeyAuthenticator) Signature() Signature {
 // Implements:
 //   - [AccountAuthenticatorImpl]
 func (ea *MultiKeyAuthenticator) Verify(msg []byte) bool {
+	if ea == nil {
+		return false
+	}
 	return ea.PubKey.Verify(msg, ea.Sig)
 }
 
@@ -372,8 +425,12 @@ func (ea *MultiKeyAuthenticator) Verify(msg []byte) bool {
 // Implements:
 //   - [bcs.Marshaler]
 func (ea *MultiKeyAuthenticator) MarshalBCS(ser *bcs.Serializer) {
-	ser.Struct(ea.PublicKey())
-	ser.Struct(ea.Signature())
+	if ea == nil || ea.PubKey == nil || ea.Sig == nil {
+		ser.SetError(errors.New("MultiKeyAuthenticator is not initialized"))
+		return
+	}
+	ser.Struct(ea.PubKey)
+	ser.Struct(ea.Sig)
 }
 
 // UnmarshalBCS deserializes the authenticator from bytes
@@ -407,6 +464,14 @@ const (
 // index 0 of the public key
 type MultiKeyBitmap struct {
 	inner []byte
+}
+
+// NewMultiKeyBitmap creates an empty bitmap for a [MultiKey] with numKeys public keys,
+// ceil(numKeys/8) bytes long like aptos-core's BitVec::with_num_bits(numKeys).
+// numKeys is capped at [MaxMultiKeySignatures].
+func NewMultiKeyBitmap(numKeys uint8) *MultiKeyBitmap {
+	numKeys = min(numKeys, MaxMultiKeySignatures)
+	return &MultiKeyBitmap{inner: make([]byte, (int(numKeys)+7)/8)}
 }
 
 // ContainsKey tells us if the current index is in the map

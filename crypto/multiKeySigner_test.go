@@ -43,7 +43,7 @@ func TestMultiKeySigner(t *testing.T) {
 	require.NotNil(t, sim)
 	assert.Equal(t, AccountAuthenticatorMultiKey, sim.Variant)
 
-	// Both keys.
+	// Both keys held: only SignaturesRequired (1) of them signs, the lowest index.
 	signer, err = NewMultiKeySigner(multiKey, map[uint8]MessageSigner{1: secpKey, 0: edKey})
 	require.NoError(t, err)
 	auth, err = signer.Sign(msg)
@@ -51,7 +51,7 @@ func TestMultiKeySigner(t *testing.T) {
 	assert.True(t, auth.Verify(msg))
 	sig, ok = auth.Signature().(*MultiKeySignature)
 	require.True(t, ok)
-	assert.Equal(t, []uint8{0, 1}, sig.Bitmap.Indices())
+	assert.Equal(t, []uint8{0}, sig.Bitmap.Indices())
 
 	// Invalid configurations.
 	_, err = NewMultiKeySigner(nil, map[uint8]MessageSigner{0: edKey})

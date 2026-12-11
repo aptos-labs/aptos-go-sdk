@@ -3,6 +3,7 @@ package crypto
 import (
 	"errors"
 	"fmt"
+	"reflect"
 
 	"github.com/aptos-labs/aptos-go-sdk/bcs"
 	"github.com/aptos-labs/aptos-go-sdk/internal/util"
@@ -345,6 +346,10 @@ func (key *AnyPublicKey) FromHex(hexStr string) error {
 // Implements:
 //   - [bcs.Marshaler]
 func (key *AnyPublicKey) MarshalBCS(ser *bcs.Serializer) {
+	if key == nil || isNilValue(key.PubKey) {
+		ser.SetError(errors.New("AnyPublicKey is not initialized"))
+		return
+	}
 	ser.Uleb128(uint32(key.Variant))
 	ser.Struct(key.PubKey)
 }
@@ -452,6 +457,10 @@ func (e *AnySignature) FromHex(hexStr string) error {
 // Implements:
 //   - [bcs.Marshaler]
 func (e *AnySignature) MarshalBCS(ser *bcs.Serializer) {
+	if e == nil || isNilValue(e.Signature) {
+		ser.SetError(errors.New("AnySignature is not initialized"))
+		return
+	}
 	ser.Uleb128(uint32(e.Variant))
 	ser.Struct(e.Signature)
 }
@@ -534,8 +543,12 @@ func (ea *SingleKeyAuthenticator) Verify(msg []byte) bool {
 // Implements:
 //   - [bcs.Marshaler]
 func (ea *SingleKeyAuthenticator) MarshalBCS(ser *bcs.Serializer) {
-	ser.Struct(ea.PublicKey())
-	ser.Struct(ea.Signature())
+	if ea == nil || ea.PubKey == nil || ea.Sig == nil {
+		ser.SetError(errors.New("SingleKeyAuthenticator is not initialized"))
+		return
+	}
+	ser.Struct(ea.PubKey)
+	ser.Struct(ea.Sig)
 }
 
 // UnmarshalBCS deserializes the authenticator from bytes
@@ -555,3 +568,19 @@ func (ea *SingleKeyAuthenticator) UnmarshalBCS(des *bcs.Deserializer) {
 
 // endregion
 // endregion
+
+// isNilValue reports whether v is nil or an interface holding a typed nil
+// pointer (e.g. a PublicKey holding a nil *Ed25519PublicKey), which would
+// otherwise panic when serialized.
+func isNilValue(v any) bool {
+	if v == nil {
+		return true
+	}
+	rv := reflect.ValueOf(v)
+	switch rv.Kind() {
+	case reflect.Pointer, reflect.Interface, reflect.Map, reflect.Slice, reflect.Func, reflect.Chan:
+		return rv.IsNil()
+	default:
+		return false
+	}
+}

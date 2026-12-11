@@ -2,6 +2,7 @@ package aptos
 
 import (
 	"errors"
+	"fmt"
 
 	"github.com/aptos-labs/aptos-go-sdk/bcs"
 	"github.com/aptos-labs/aptos-go-sdk/crypto"
@@ -22,6 +23,35 @@ type TransactionSigner interface {
 }
 
 // region SignedTransaction
+
+// MaxTransactionSizeBytes is the maximum size of a BCS-encoded [SignedTransaction] accepted
+// by Aptos nodes (64 KiB).
+const MaxTransactionSizeBytes = crypto.MaxTransactionSizeBytes
+
+// ErrTransactionTooLarge is returned when a [SignedTransaction] would exceed
+// [MaxTransactionSizeBytes] (e.g. a MultiKey authenticator with many SLH-DSA signatures).
+var ErrTransactionTooLarge = crypto.ErrTransactionTooLarge
+
+// checkSignedTransactionSize returns [ErrTransactionTooLarge] if size bytes exceeds
+// [MaxTransactionSizeBytes].
+func checkSignedTransactionSize(size int) error {
+	if size > MaxTransactionSizeBytes {
+		return fmt.Errorf("%w: signed transaction is %d bytes, maximum is %d bytes", ErrTransactionTooLarge, size, MaxTransactionSizeBytes)
+	}
+	return nil
+}
+
+// CheckSize returns an error wrapping [ErrTransactionTooLarge] if the BCS-encoded
+// transaction exceeds [MaxTransactionSizeBytes], or the serialization error if it cannot
+// be encoded. It is checked when building single-sender signed transactions and when
+// submitting; call it yourself for multi-agent / fee-payer transactions built offline.
+func (txn *SignedTransaction) CheckSize() error {
+	txnBytes, err := bcs.Serialize(txn)
+	if err != nil {
+		return err
+	}
+	return checkSignedTransactionSize(len(txnBytes))
+}
 
 // UserTransactionVariant is the variant for a transaction submitted by a user.  For now, we don't support any others,
 // because they can't be submitted.
