@@ -5,6 +5,7 @@ adheres to the format set out by [Keep a Changelog](https://keepachangelog.com/e
 
 # Unreleased
 
+- [`Fix`] Standardize `DefaultMaxGasAmount` from 1,000,000 to 2,000,000 gas units to match v2 and the TypeScript/Rust SDKs
 - [`Fix`] A zero-value or nil `crypto.MultiKeySigner` (not built with `NewMultiKeySigner`) now returns an error from `Sign` / `SignMessage` and nil from `SimulationAuthenticator` / `AuthKey` / `PubKey`, instead of producing an authenticator with no public key and an all-zero address
 
 # v1.15.0 (12/8/2026)

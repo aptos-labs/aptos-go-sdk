@@ -23,7 +23,7 @@ import (
 )
 
 const (
-	DefaultMaxGasAmount      = uint64(1_000_000) // Default to 0.01 APT max gas amount
+	DefaultMaxGasAmount      = uint64(2_000_000) // Default max gas amount in gas units (2 APT at default gas unit price)
 	DefaultGasUnitPrice      = uint64(100)       // Default to min gas price
 	DefaultExpirationSeconds = uint64(300)       // Default to 5 minutes
 )

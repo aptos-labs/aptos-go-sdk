@@ -310,6 +310,7 @@ func TestBuilder_BuildOffline(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, from, raw.Sender)
 	assert.Equal(t, uint64(7), raw.SequenceNumber)
+	assert.Equal(t, aptos.DefaultMaxGasAmount, raw.MaxGasAmount)
 	assert.Equal(t, uint64(2_000_000), raw.MaxGasAmount)
 	assert.Equal(t, uint64(100), raw.GasUnitPrice)
 	assert.Equal(t, uint64(1_900_000_000), raw.ExpirationTimestampSeconds)

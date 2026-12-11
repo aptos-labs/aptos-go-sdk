@@ -87,6 +87,8 @@ func TestBuildTransaction_Orderless(t *testing.T) {
 	require.NoError(t, err)
 
 	assert.Equal(t, uint64(math.MaxUint64), txn.SequenceNumber, "orderless txns use u64::MAX as the sequence number")
+	assert.Equal(t, DefaultMaxGasAmount, txn.MaxGasAmount)
+	assert.Equal(t, uint64(2_000_000), txn.MaxGasAmount)
 
 	inner, ok := txn.Payload.(*TransactionInnerPayload)
 	require.True(t, ok, "payload should be wrapped in *TransactionInnerPayload, got %T", txn.Payload)

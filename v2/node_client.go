@@ -224,7 +224,7 @@ func parseU64Balance(value any) (uint64, error) {
 // BuildTransaction builds an unsigned transaction.
 func (c *nodeClient) BuildTransaction(ctx context.Context, sender AccountAddress, payload Payload, opts ...TransactionOption) (*RawTransaction, error) {
 	config := &TransactionConfig{
-		MaxGasAmount:       2_000_000,
+		MaxGasAmount:       DefaultMaxGasAmount,
 		ExpirationDuration: 30 * time.Second,
 	}
 	for _, opt := range opts {
