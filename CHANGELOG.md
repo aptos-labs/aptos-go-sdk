@@ -12,6 +12,7 @@ adheres to the format set out by [Keep a Changelog](https://keepachangelog.com/e
 - [`Feature`] Signed transactions over the 64 KiB node limit are rejected with `ErrTransactionTooLarge` (`MaxTransactionSizeBytes` = 65,536) by `RawTransaction.SignedTransaction` / `SignedTransactionWithAuthenticator`, `NodeClient.SubmitTransaction` / `BatchSubmitTransaction`, and the new `SignedTransaction.CheckSize`
 - [`Fix`] Serializing a zero-value or partially built `SingleKeyAuthenticator`, `MultiKeyAuthenticator`, `MultiKey` / `MultiKeySignature` with a nil entry, or `AnyPublicKey` / `AnySignature` with no inner key now returns a BCS error instead of panicking
 - [`Security`] `SlhDsaSha2128sPrivateKey` now guards its key material with a mutex (like v2), so `Clear` / `FromBytes` are race-free against `SignMessage` / `Bytes` / `PublicKey`
+- [`Fix`] Standardize `DefaultMaxGasAmount` from 1,000,000 to 2,000,000 gas units to match v2 and the TypeScript/Rust SDKs
 - [`Fix`] A zero-value or nil `crypto.MultiKeySigner` (not built with `NewMultiKeySigner`) now returns an error from `Sign` / `SignMessage` and nil from `SimulationAuthenticator` / `AuthKey` / `PubKey`, instead of producing an authenticator with no public key and an all-zero address
 
 # v1.15.0 (12/8/2026)

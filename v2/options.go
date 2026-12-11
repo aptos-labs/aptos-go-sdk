@@ -5,6 +5,9 @@ import (
 	"time"
 )
 
+// DefaultMaxGasAmount is the default maximum gas units for built transactions.
+const DefaultMaxGasAmount = uint64(2_000_000)
+
 // ClientConfig holds the configuration for an Aptos client.
 type ClientConfig struct {
 	// Network configuration

@@ -510,6 +510,8 @@ func TestNodeClient_BuildTransaction(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, AccountOne, rawTxn.Sender)
 	assert.Equal(t, uint64(10), rawTxn.SequenceNumber)
+	assert.Equal(t, DefaultMaxGasAmount, rawTxn.MaxGasAmount)
+	assert.Equal(t, uint64(2_000_000), rawTxn.MaxGasAmount)
 	assert.Equal(t, uint64(150), rawTxn.GasUnitPrice)
 	assert.Equal(t, uint8(4), rawTxn.ChainId)
 }
@@ -1276,6 +1278,9 @@ func TestNodeClient_BuildTransactionMultiAgent(t *testing.T) {
 	rawTxn, err := client.BuildTransactionMultiAgent(AccountOne, payload, FeePayer(&feePayer))
 	require.NoError(t, err)
 	assert.Equal(t, MultiAgentWithFeePayerRawTransactionWithDataVariant, rawTxn.Variant)
+	inner, ok := rawTxn.Inner.(*MultiAgentWithFeePayerRawTransactionWithData)
+	require.True(t, ok)
+	assert.Equal(t, DefaultMaxGasAmount, inner.RawTxn.MaxGasAmount)
 }
 
 func TestNodeClient_BuildTransactionMultiAgent_NoFeePayer(t *testing.T) {
@@ -1302,6 +1307,9 @@ func TestNodeClient_BuildTransactionMultiAgent_NoFeePayer(t *testing.T) {
 	rawTxn, err := client.BuildTransactionMultiAgent(AccountOne, payload)
 	require.NoError(t, err)
 	assert.Equal(t, MultiAgentRawTransactionWithDataVariant, rawTxn.Variant)
+	inner, ok := rawTxn.Inner.(*MultiAgentRawTransactionWithData)
+	require.True(t, ok)
+	assert.Equal(t, DefaultMaxGasAmount, inner.RawTxn.MaxGasAmount)
 }
 
 func TestNodeClient_SimulateTransactionMultiAgent(t *testing.T) {

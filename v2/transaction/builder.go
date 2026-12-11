@@ -250,7 +250,8 @@ func (b *Builder) Build(ctx context.Context, client aptos.Client) (*aptos.RawTra
 // BuildOffline constructs a RawTransaction without contacting a node, e.g. for
 // offline (cold) signing or reproducible test vectors. The sequence number must
 // be set, and gas estimation or simulation must not be requested. MaxGas
-// defaults to 2,000,000 and GasPrice to 100, the same defaults as Build.
+// defaults to aptos.DefaultMaxGasAmount (2,000,000) and GasPrice to 100, the
+// same defaults as Build.
 // expirationTimestampSecs is the absolute expiration in seconds since the Unix
 // epoch; any Expiration / ExpirationTimestamp setting is ignored.
 func (b *Builder) BuildOffline(chainID uint8, expirationTimestampSecs uint64) (*aptos.RawTransaction, error) {
@@ -263,7 +264,7 @@ func (b *Builder) BuildOffline(chainID uint8, expirationTimestampSecs uint64) (*
 	if b.estimateGas || b.simulateBeforeSubmit {
 		return nil, errors.New("gas estimation and simulation require a client; use Build")
 	}
-	maxGas := uint64(2_000_000)
+	maxGas := aptos.DefaultMaxGasAmount
 	if b.maxGasAmount != nil {
 		maxGas = *b.maxGasAmount
 	}
