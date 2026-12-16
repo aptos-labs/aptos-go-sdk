@@ -5,7 +5,7 @@ adheres to the format set out by [Keep a Changelog](https://keepachangelog.com/e
 
 # Unreleased
 
-# v1.15.0 (12/11/2026)
+# v1.15.1 (12/16/2026)
 
 - [`Breaking`] [`Security`] Private keys (`crypto.Ed25519PrivateKey`, `Secp256k1PrivateKey`, `SlhDsaSha2128sPrivateKey`) now refuse `encoding/json` and `encoding/gob`: `MarshalJSON` / `GobEncode` return `crypto.ErrPrivateKeyNotSerializable` instead of writing the seed (e.g. `json.Marshal(aptos.NewEd25519Account())` printed the base64 Ed25519 seed via the exported `Account.Signer`, and gob wrote SLH-DSA seeds). Export keys deliberately with `ToAIP80` / `ToHex` / `Bytes`; BCS and AIP-80 are unchanged
 - [`Security`] `MultiKey.Verify` now enforces the aptos-core rules (`0 < SignaturesRequired <= len(PubKeys) <= 32`, at least one signature, set bits == signatures >= `SignaturesRequired`, highest set bit < `len(PubKeys)`); a `MultiKey` with `SignaturesRequired` 0 previously verified an empty signature as valid

@@ -1,7 +1,7 @@
 filippo.io/edwards25519 v1.2.0 h1:crnVqOiS4jqYleHd9vaKZ+HKtHfllngJIiOpNpoJsjo=
 filippo.io/edwards25519 v1.2.0/go.mod h1:xzAOLCNug/yB62zG1bQ8uziwrIqIuxhctzJT18Q77mc=
-github.com/aptos-labs/aptos-go-sdk v1.14.0 h1:mdbFc2g/aWSixOhcDa+xhEzRU/qgGohnNPCAQcEGNHA=
-github.com/aptos-labs/aptos-go-sdk v1.14.0/go.mod h1:ss0Qvzt7cxA0TXmHhynUxHOdZj6p+LEffacf3MIdRKk=
+github.com/aptos-labs/aptos-go-sdk v1.15.1 h1:RRky66nEeS6ufUQfJWpYDfm4x2ZSO4RM12xYP6ZJAes=
+github.com/aptos-labs/aptos-go-sdk v1.15.1/go.mod h1:tmdCnN9P4p5JmUanGYXabD31BxBQUPmFHE6CWsKTkjk=
 github.com/aptos-labs/confidential-asset-bindings/bindings/go v1.1.2 h1:Ec6uA+ILUVl2t3RMqWEtBCvKjzeMCZVBg9dS2wi3Lsg=
 github.com/aptos-labs/confidential-asset-bindings/bindings/go v1.1.2/go.mod h1:B9yQRZahBlCnPuH9opLaJQfc/l69U9rzXdzz/wK62GU=
 github.com/cespare/xxhash/v2 v2.3.0 h1:UL815xU9SqsFlibzuggzjXhog7bL6oX9BbNZnL2UFvs=
