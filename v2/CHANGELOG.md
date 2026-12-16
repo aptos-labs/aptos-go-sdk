@@ -5,6 +5,9 @@ adheres to the format set out by [Keep a Changelog](https://keepachangelog.com/e
 
 # Unreleased
 
+# v2.4.1 (12/16/2026)
+
+- [`Fix`] Retract `v2.4.0` in `v2/go.mod` (`v2.4.0` was tagged before the v2 release prep commit)
 - [`Breaking`] [`Security`] Private keys (`Ed25519PrivateKey`, `Secp256k1PrivateKey`, `Secp256r1PrivateKey`, `SlhDsaPrivateKey`) now refuse `encoding/json` and `encoding/gob`: `MarshalJSON` / `GobEncode` return `aptos.ErrPrivateKeyNotSerializable` instead of writing the seed (e.g. `json.Marshal(edKey)` printed the base64 Ed25519 seed, and gob wrote SLH-DSA seeds). Export keys deliberately with `ToAIP80` / `ToHex` / `Bytes`; BCS and AIP-80 are unchanged
 - [`Security`] `MultiKey.Verify` now enforces the aptos-core rules (`0 < SignaturesRequired <= len(PubKeys) <= 32`, at least one signature, set bits == signatures >= `SignaturesRequired`, highest set bit < `len(PubKeys)`); a `MultiKey` with `SignaturesRequired` 0 previously verified an empty signature as valid
 - [`Breaking`] `MultiKeySigner` now signs with exactly `SignaturesRequired` of the held keys (non-SLH-DSA keys first, since SLH-DSA-SHA2-128s signatures are 7,856 bytes, then by index) instead of every held key; `SimulationAuthenticator` uses the same keys. `NewMultiKeySigner` rejects signers whose authenticator alone would exceed 64 KiB (e.g. 9+ required SLH-DSA keys) with `aptos.ErrTransactionTooLarge`
@@ -32,6 +35,10 @@ adheres to the format set out by [Keep a Changelog](https://keepachangelog.com/e
 - [`Security`] Transaction deserialization (entry-function / script type arguments and arguments, multi-agent / fee-payer secondary signers) now uses the bounded sequence decoders; a small transaction declaring 0xFFFFFFFF type arguments previously crashed the process with an out-of-memory fatal error
 - [`Fix`] Serializing a `SignedTransaction`, `MultiAgentTransaction` or `FeePayerTransaction` with a nil raw transaction, or an `AccountAuthenticator` with a nil inner authenticator, now returns an error instead of panicking
 - [`Test`] Add the aptos-core shared SLH-DSA-SHA2-128s signed-transaction vectors (single sender, fee payer, 2-of-2 Ed25519 + SLH-DSA MultiKey), checked byte-for-byte through the public API
+- [`Dependency`] Upgrade `github.com/aptos-labs/aptos-go-sdk` v1.14.0 → v1.15.1
+- [`Security`] Upgrade `golang.org/x/crypto` v0.57.0 → v0.59.0
+- [`Dependency`] Upgrade OpenTelemetry SDK v1.46.0 → v1.47.0 and `go.opentelemetry.io/auto/sdk` v1.2.1 → v1.2.2
+- [`Dependency`] Upgrade `golang.org/x/sys` v0.48.0 → v0.50.0, `go.yaml.in/yaml/v3` v3.0.5 → v3.0.6, and `github.com/valyala/fasthttp` v1.74.0 → v1.80.0 in the optional `v2/fasthttp` module
 
 # v2.3.0 (10/9/2026)
 

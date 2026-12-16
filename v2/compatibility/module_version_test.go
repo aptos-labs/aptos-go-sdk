@@ -28,5 +28,5 @@ func TestV1DependencyIsPublishedRelease(t *testing.T) {
 	}
 	require.NotEmpty(t, version, "v2 must require %s", v1ModulePath)
 	require.False(t, strings.Contains(version, "-"), "v1 must be a tagged release, not a pseudo-version; got %s", version)
-	require.Equal(t, "v1.14.0", version)
+	require.Equal(t, "v1.15.1", version)
 }
