@@ -276,3 +276,236 @@ func TestSignedTxnVectors_MultiKey(t *testing.T) {
 	assertAccountAuthenticator(t, c.AccountAuthenticatorBcsHex, auth.Sender, msg)
 	assertSignedTxn(t, signed, msg, c)
 }
+
+const mlDsa44SignedTxnVectorsPath = "internal/crypto/testdata/ml_dsa_44_signed_txn_vectors.json"
+
+type mlDsa44SignedTxnVectorCase struct {
+	Transaction                 signedTxnVectorTxn `json:"transaction"`
+	FeePayerAddress             string             `json:"fee_payer_address"`
+	MultiKeyBcsHex              string             `json:"multi_key_bcs_hex"`
+	AuthKeyHex                  string             `json:"auth_key_hex"`
+	RawTxnBcsHex                string             `json:"raw_txn_bcs_hex"`
+	SigningMessageHex           string             `json:"signing_message_hex"`
+	SenderSignatureHex          string             `json:"sender_signature_hex"`
+	FeePayerSignatureHex        string             `json:"fee_payer_signature_hex"`
+	Ed25519SignatureHex         string             `json:"ed25519_signature_hex"`
+	MlDsaSignatureHex           string             `json:"ml_dsa_signature_hex"`
+	AccountAuthenticatorBcsHex  string             `json:"account_authenticator_bcs_hex"`
+	SenderAuthenticatorBcsHex   string             `json:"sender_authenticator_bcs_hex"`
+	FeePayerAuthenticatorBcsHex string             `json:"fee_payer_authenticator_bcs_hex"`
+	SignedTxnBcsHex             string             `json:"signed_txn_bcs_hex"`
+	CommittedHashHex            string             `json:"committed_hash_hex"`
+}
+
+type mlDsa44SignedTxnVectors struct {
+	Keys struct {
+		MlDsaSeedHex         string `json:"ml_dsa_seed_hex"`
+		MlDsaAip80PrivateKey string `json:"ml_dsa_aip80_private_key"`
+		MlDsaPublicKeyHex    string `json:"ml_dsa_public_key_hex"`
+		MlDsaAddress         string `json:"ml_dsa_address"`
+		Ed25519PrivateKeyHex string `json:"ed25519_private_key_hex"`
+		Ed25519PublicKeyHex  string `json:"ed25519_public_key_hex"`
+		Ed25519Address       string `json:"ed25519_address"`
+		MultiKeyAddress      string `json:"multi_key_address"`
+	} `json:"keys"`
+	SingleSender mlDsa44SignedTxnVectorCase `json:"single_sender"`
+	FeePayer     mlDsa44SignedTxnVectorCase `json:"fee_payer"`
+	MultiKey     mlDsa44SignedTxnVectorCase `json:"multi_key"`
+}
+
+type mlDsa44VectorAccounts struct {
+	mlDsaKey *aptos.MlDsa44PrivateKey
+	edKey    *aptos.Ed25519PrivateKey
+	mlDsa    *account.Account
+	ed       *account.Account
+	multiKey *account.Account
+}
+
+func loadMlDsa44SignedTxnVectors(t *testing.T) *mlDsa44SignedTxnVectors {
+	t.Helper()
+	data, err := os.ReadFile(mlDsa44SignedTxnVectorsPath)
+	require.NoError(t, err)
+	v := &mlDsa44SignedTxnVectors{}
+	require.NoError(t, json.Unmarshal(data, v))
+	return v
+}
+
+func mlDsa44VectorAccountsFromKeys(t *testing.T, v *mlDsa44SignedTxnVectors) *mlDsa44VectorAccounts {
+	t.Helper()
+	mlDsaAccount, err := account.FromMlDsa44PrivateKey(vecHex(t, v.Keys.MlDsaSeedHex))
+	require.NoError(t, err)
+	assert.Equal(t, aptos.MustParseAddress(v.Keys.MlDsaAddress), mlDsaAccount.Address())
+	aip80, err := mlDsaAccount.ToAIP80()
+	require.NoError(t, err)
+	assert.Equal(t, v.Keys.MlDsaAip80PrivateKey, aip80)
+	fromAIP80, err := account.FromAIP80(v.Keys.MlDsaAip80PrivateKey)
+	require.NoError(t, err)
+	assert.Equal(t, mlDsaAccount.Address(), fromAIP80.Address())
+
+	edAccount, err := account.FromEd25519PrivateKey(vecHex(t, v.Keys.Ed25519PrivateKeyHex))
+	require.NoError(t, err)
+	assert.Equal(t, aptos.MustParseAddress(v.Keys.Ed25519Address), edAccount.Address())
+	assert.Equal(t, v.Keys.Ed25519PublicKeyHex, hex.EncodeToString(edAccount.PubKey().Bytes()))
+
+	edKey := &aptos.Ed25519PrivateKey{}
+	require.NoError(t, edKey.FromBytes(vecHex(t, v.Keys.Ed25519PrivateKeyHex)))
+	mlDsaKey, err := aptos.NewMlDsa44PrivateKeyFromSeed(vecHex(t, v.Keys.MlDsaSeedHex))
+	require.NoError(t, err)
+	assert.Equal(t, v.Keys.MlDsaPublicKeyHex, hex.EncodeToString(mlDsaKey.VerifyingKey().Bytes()))
+
+	edAny, err := aptos.ToAnyPublicKey(edKey.PubKey())
+	require.NoError(t, err)
+	mlAny, err := aptos.ToAnyPublicKey(mlDsaKey.VerifyingKey())
+	require.NoError(t, err)
+	multiKey := &aptos.MultiKey{PubKeys: []*aptos.AnyPublicKey{edAny, mlAny}, SignaturesRequired: 2}
+	multiKeySigner, err := aptos.NewMultiKeySigner(multiKey, map[uint8]aptos.MessageSigner{0: edKey, 1: mlDsaKey})
+	require.NoError(t, err)
+	multiKeyAccount, err := account.FromSigner(multiKeySigner)
+	require.NoError(t, err)
+	assert.Equal(t, aptos.MustParseAddress(v.Keys.MultiKeyAddress), multiKeyAccount.Address())
+
+	return &mlDsa44VectorAccounts{mlDsaKey: mlDsaKey, edKey: edKey, mlDsa: mlDsaAccount, ed: edAccount, multiKey: multiKeyAccount}
+}
+
+func assertMlDsa44SignedTxn(t *testing.T, signed *aptos.SignedTransaction, msg []byte, wantRawHex, wantSignedHex, wantHashHex string) {
+	t.Helper()
+	assert.True(t, signed.Authenticator.Verify(msg))
+	assert.Equal(t, wantSignedHex, bcsHex(t, signed))
+	hash, err := signed.Hash()
+	require.NoError(t, err)
+	assert.Equal(t, wantHashHex, hash)
+
+	decoded, err := aptos.SignedTransactionFromBytes(vecHex(t, wantSignedHex))
+	require.NoError(t, err)
+	assert.True(t, decoded.Authenticator.Verify(msg))
+	assert.Equal(t, wantSignedHex, bcsHex(t, decoded))
+	assert.Equal(t, wantRawHex, bcsHex(t, decoded.Transaction))
+	decodedHash, err := decoded.Hash()
+	require.NoError(t, err)
+	assert.Equal(t, wantHashHex, decodedHash)
+}
+
+func TestMlDsa44SignedTxnVectors_SingleSender(t *testing.T) {
+	t.Parallel()
+	v := loadMlDsa44SignedTxnVectors(t)
+	accounts := mlDsa44VectorAccountsFromKeys(t, v)
+	c := &v.SingleSender
+
+	raw := vectorRawTxn(t, accounts.mlDsa.Address(), c.Transaction)
+	assert.Equal(t, c.RawTxnBcsHex, bcsHex(t, raw))
+	msg, err := raw.SigningMessage()
+	require.NoError(t, err)
+	assert.Equal(t, c.SigningMessageHex, hex.EncodeToString(msg))
+
+	// Assemble with vector signature to verify exact BCS & committed hash parity with aptos-core.
+	vecSig := &aptos.MlDsa44Signature{}
+	require.NoError(t, vecSig.FromBytes(vecHex(t, c.SenderSignatureHex)))
+	vecAuth := &aptos.AccountAuthenticator{
+		Variant: aptos.AccountAuthenticatorSingleSender,
+		Auth: &aptos.SingleKeyAuthenticator{
+			PubKey: accounts.mlDsaKey.PublicKey().ToAnyPublicKey(),
+			Sig:    vecSig.ToAnySignature(),
+		},
+	}
+	assertAccountAuthenticator(t, c.AccountAuthenticatorBcsHex, vecAuth, msg)
+	vecSigned, err := aptos.NewSingleSenderSignedTransaction(raw, vecAuth)
+	require.NoError(t, err)
+	assertMlDsa44SignedTxn(t, vecSigned, msg, c.RawTxnBcsHex, c.SignedTxnBcsHex, c.CommittedHashHex)
+
+	// Fresh hedged signing also verifies cleanly and matches wire length.
+	hedgedSigned, err := aptos.SignTransaction(accounts.mlDsa, raw)
+	require.NoError(t, err)
+	assert.True(t, hedgedSigned.Authenticator.Verify(msg))
+	assert.Len(t, vecHex(t, bcsHex(t, hedgedSigned)), len(vecHex(t, c.SignedTxnBcsHex)))
+}
+
+func TestMlDsa44SignedTxnVectors_FeePayer(t *testing.T) {
+	t.Parallel()
+	v := loadMlDsa44SignedTxnVectors(t)
+	accounts := mlDsa44VectorAccountsFromKeys(t, v)
+	c := &v.FeePayer
+	feePayerAddress := aptos.MustParseAddress(c.FeePayerAddress)
+	assert.Equal(t, feePayerAddress, accounts.ed.Address())
+
+	raw := vectorRawTxn(t, accounts.mlDsa.Address(), c.Transaction)
+	assert.Equal(t, c.RawTxnBcsHex, bcsHex(t, raw))
+	feePayerTxn := &aptos.FeePayerTransaction{RawTxn: raw, FeePayer: feePayerAddress}
+	msg, err := feePayerTxn.SigningMessage()
+	require.NoError(t, err)
+	assert.Equal(t, c.SigningMessageHex, hex.EncodeToString(msg))
+
+	// Assemble with vector sender signature + live Ed25519 fee payer signature.
+	vecSig := &aptos.MlDsa44Signature{}
+	require.NoError(t, vecSig.FromBytes(vecHex(t, c.SenderSignatureHex)))
+	vecSenderAuth := &aptos.AccountAuthenticator{
+		Variant: aptos.AccountAuthenticatorSingleSender,
+		Auth: &aptos.SingleKeyAuthenticator{
+			PubKey: accounts.mlDsaKey.PublicKey().ToAnyPublicKey(),
+			Sig:    vecSig.ToAnySignature(),
+		},
+	}
+	assertAccountAuthenticator(t, c.SenderAuthenticatorBcsHex, vecSenderAuth, msg)
+
+	feePayerAuth, err := accounts.ed.Sign(msg)
+	require.NoError(t, err)
+	assert.Equal(t, c.FeePayerSignatureHex, hex.EncodeToString(feePayerAuth.Signature().Bytes()))
+	assertAccountAuthenticator(t, c.FeePayerAuthenticatorBcsHex, feePayerAuth, msg)
+
+	vecSigned, err := aptos.NewFeePayerSignedTransaction(raw, vecSenderAuth, nil, nil, feePayerAddress, feePayerAuth)
+	require.NoError(t, err)
+	assertMlDsa44SignedTxn(t, vecSigned, msg, c.RawTxnBcsHex, c.SignedTxnBcsHex, c.CommittedHashHex)
+
+	// Fresh hedged fee-payer signing also verifies cleanly.
+	hedgedSigned, err := aptos.SignFeePayerTransaction(accounts.mlDsa, accounts.ed, raw, feePayerAddress, nil, nil)
+	require.NoError(t, err)
+	assert.True(t, hedgedSigned.Authenticator.Verify(msg))
+}
+
+func TestMlDsa44SignedTxnVectors_MultiKey(t *testing.T) {
+	t.Parallel()
+	v := loadMlDsa44SignedTxnVectors(t)
+	accounts := mlDsa44VectorAccountsFromKeys(t, v)
+	c := &v.MultiKey
+
+	multiKey, ok := accounts.multiKey.PubKey().(*aptos.MultiKey)
+	require.True(t, ok)
+	assert.Equal(t, c.MultiKeyBcsHex, hex.EncodeToString(multiKey.Bytes()))
+	assert.Equal(t, c.AuthKeyHex, hex.EncodeToString(accounts.multiKey.AuthKey()[:]))
+
+	raw := vectorRawTxn(t, accounts.multiKey.Address(), c.Transaction)
+	assert.Equal(t, c.RawTxnBcsHex, bcsHex(t, raw))
+	msg, err := raw.SigningMessage()
+	require.NoError(t, err)
+	assert.Equal(t, c.SigningMessageHex, hex.EncodeToString(msg))
+
+	// Assemble with vector signatures to verify exact BCS & committed hash parity.
+	edSig := &aptos.Ed25519Signature{}
+	require.NoError(t, edSig.FromBytes(vecHex(t, c.Ed25519SignatureHex)))
+	mlSig := &aptos.MlDsa44Signature{}
+	require.NoError(t, mlSig.FromBytes(vecHex(t, c.MlDsaSignatureHex)))
+	vecMultiSig, err := aptos.NewMultiKeySignature(2, []aptos.IndexedAnySignature{
+		{Index: 0, Signature: &aptos.AnySignature{Variant: aptos.AnySignatureVariantEd25519, Signature: edSig}},
+		{Index: 1, Signature: mlSig.ToAnySignature()},
+	})
+	require.NoError(t, err)
+	vecAuth := &aptos.AccountAuthenticator{
+		Variant: aptos.AccountAuthenticatorMultiKey,
+		Auth:    &aptos.MultiKeyAuthenticator{PubKey: multiKey, Sig: vecMultiSig},
+	}
+	assertAccountAuthenticator(t, c.AccountAuthenticatorBcsHex, vecAuth, msg)
+	vecSigned, err := aptos.NewSingleSenderSignedTransaction(raw, vecAuth)
+	require.NoError(t, err)
+	assertMlDsa44SignedTxn(t, vecSigned, msg, c.RawTxnBcsHex, c.SignedTxnBcsHex, c.CommittedHashHex)
+
+	// Fresh hedged MultiKey signing verifies cleanly.
+	hedgedSigned, err := aptos.SignTransaction(accounts.multiKey, raw)
+	require.NoError(t, err)
+	assert.True(t, hedgedSigned.Authenticator.Verify(msg))
+	auth, ok := hedgedSigned.Authenticator.(*aptos.SingleSenderAuthenticator)
+	require.True(t, ok)
+	sig, ok := auth.Sender.Signature().(*aptos.MultiKeySignature)
+	require.True(t, ok)
+	require.Len(t, sig.Signatures, 2)
+	assert.Equal(t, []uint8{0, 1}, sig.Bitmap.Indices())
+	assert.Equal(t, c.Ed25519SignatureHex, hex.EncodeToString(sig.Signatures[0].Signature.Bytes()))
+}

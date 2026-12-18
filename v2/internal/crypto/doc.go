@@ -27,6 +27,9 @@
 //   - SlhDsaPrivateKey: SPHINCS+ SLH-DSA-SHA2-128s signing key
 //   - SlhDsaPublicKey: SLH-DSA public key (32 bytes)
 //   - SlhDsaSignature: SLH-DSA signature (7856 bytes)
+//   - MlDsa44PrivateKey: FIPS 204 ML-DSA-44 signing key (32-byte seed)
+//   - MlDsa44PublicKey: ML-DSA-44 public key (1312 bytes)
+//   - MlDsa44Signature: ML-DSA-44 signature (2420 bytes)
 //
 // # Authentication Schemes
 //

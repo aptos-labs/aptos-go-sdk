@@ -152,6 +152,7 @@ func TestSingleSignerVariantForCustomSecp256k1AndSlhDsaSigners(t *testing.T) {
 	secpKey, err := GenerateSecp256k1Key()
 	require.NoError(t, err)
 	slhKey := testSlhDsaPrivateKey(t)
+	mlDsaKey := testMlDsa44PrivateKey(t)
 
 	tests := []struct {
 		name       string
@@ -161,6 +162,7 @@ func TestSingleSignerVariantForCustomSecp256k1AndSlhDsaSigners(t *testing.T) {
 	}{
 		{"secp256k1", secpKey, AnySignatureVariantSecp256k1, AnyPublicKeyVariantSecp256k1},
 		{"slh-dsa", slhKey, AnySignatureVariantSlhDsaSha2128s, AnyPublicKeyVariantSlhDsaSha2128s},
+		{"ml-dsa-44", mlDsaKey, AnySignatureVariantMlDsa44, AnyPublicKeyVariantMlDsa44},
 	}
 	for _, tt := range tests {
 		custom := NewSingleSigner(&wrappedMessageSigner{inner: tt.inner})

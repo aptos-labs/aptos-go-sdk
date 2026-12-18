@@ -58,6 +58,8 @@ func (key *SingleSigner) signatureVariant() (AnySignatureVariant, error) {
 		return AnySignatureVariantSecp256k1, nil
 	case *SlhDsaSha2128sPrivateKey:
 		return AnySignatureVariantSlhDsaSha2128s, nil
+	case *MlDsa44PrivateKey:
+		return AnySignatureVariantMlDsa44, nil
 	}
 	pubVariant, err := key.publicKeyVariant()
 	if err != nil {
@@ -70,6 +72,8 @@ func (key *SingleSigner) signatureVariant() (AnySignatureVariant, error) {
 		return AnySignatureVariantSecp256k1, nil
 	case AnyPublicKeyVariantSlhDsaSha2128s:
 		return AnySignatureVariantSlhDsaSha2128s, nil
+	case AnyPublicKeyVariantMlDsa44:
+		return AnySignatureVariantMlDsa44, nil
 	default:
 		return 0, fmt.Errorf("unsupported public key variant %d for single signer", pubVariant)
 	}
@@ -89,6 +93,8 @@ func (key *SingleSigner) publicKeyVariant() (AnyPublicKeyVariant, error) {
 		return AnyPublicKeyVariantSecp256k1, nil
 	case *SlhDsaSha2128sPrivateKey:
 		return AnyPublicKeyVariantSlhDsaSha2128s, nil
+	case *MlDsa44PrivateKey:
+		return AnyPublicKeyVariantMlDsa44, nil
 	}
 	switch vk := key.Signer.VerifyingKey().(type) {
 	case *Ed25519PublicKey:
@@ -97,6 +103,8 @@ func (key *SingleSigner) publicKeyVariant() (AnyPublicKeyVariant, error) {
 		return AnyPublicKeyVariantSecp256k1, nil
 	case *SlhDsaSha2128sPublicKey:
 		return AnyPublicKeyVariantSlhDsaSha2128s, nil
+	case *MlDsa44PublicKey:
+		return AnyPublicKeyVariantMlDsa44, nil
 	default:
 		return 0, fmt.Errorf("unsupported key type for single signer: %T (verifying key %T)", key.Signer, vk)
 	}
@@ -215,6 +223,7 @@ const (
 	AnyPublicKeyVariantKeyless          AnyPublicKeyVariant = 3 // AnyPublicKeyVariantKeyless is reserved; no keyless key type in the v1 module
 	AnyPublicKeyVariantFederatedKeyless AnyPublicKeyVariant = 4 // AnyPublicKeyVariantFederatedKeyless is reserved; no federated keyless type in the v1 module
 	AnyPublicKeyVariantSlhDsaSha2128s   AnyPublicKeyVariant = 5 // AnyPublicKeyVariantSlhDsaSha2128s is the variant for [SlhDsaSha2128sPublicKey]
+	AnyPublicKeyVariantMlDsa44          AnyPublicKeyVariant = 6 // AnyPublicKeyVariantMlDsa44 is the variant for [MlDsa44PublicKey]
 
 	// AnyPublicKeyVariantSlhDsaSha2_128s is an alias matching the on-chain / TS naming.
 	AnyPublicKeyVariantSlhDsaSha2_128s = AnyPublicKeyVariantSlhDsaSha2128s
@@ -237,6 +246,8 @@ func ToAnyPublicKey(key VerifyingKey) (*AnyPublicKey, error) {
 		out.Variant = AnyPublicKeyVariantSecp256k1
 	case *SlhDsaSha2128sPublicKey:
 		out.Variant = AnyPublicKeyVariantSlhDsaSha2128s
+	case *MlDsa44PublicKey:
+		out.Variant = AnyPublicKeyVariantMlDsa44
 	case *AnyPublicKey:
 		// Passthrough for conversion
 		return key, nil
@@ -370,6 +381,8 @@ func (key *AnyPublicKey) UnmarshalBCS(des *bcs.Deserializer) {
 		key.PubKey = &Secp256k1PublicKey{}
 	case AnyPublicKeyVariantSlhDsaSha2128s:
 		key.PubKey = &SlhDsaSha2128sPublicKey{}
+	case AnyPublicKeyVariantMlDsa44:
+		key.PubKey = &MlDsa44PublicKey{}
 	default:
 		des.SetError(fmt.Errorf("unknown public key variant: %d", key.Variant))
 		return
@@ -391,6 +404,7 @@ const (
 	AnySignatureVariantWebAuthn       AnySignatureVariant = 2 // AnySignatureVariantWebAuthn is reserved; no WebAuthn type in the v1 module
 	AnySignatureVariantKeyless        AnySignatureVariant = 3 // AnySignatureVariantKeyless is reserved; no keyless type in the v1 module
 	AnySignatureVariantSlhDsaSha2128s AnySignatureVariant = 4 // AnySignatureVariantSlhDsaSha2128s is the variant for [SlhDsaSha2128sSignature]
+	AnySignatureVariantMlDsa44        AnySignatureVariant = 5 // AnySignatureVariantMlDsa44 is the variant for [MlDsa44Signature]
 
 	// AnySignatureVariantSlhDsaSha2_128s is an alias matching the on-chain / TS naming.
 	AnySignatureVariantSlhDsaSha2_128s = AnySignatureVariantSlhDsaSha2128s
@@ -481,6 +495,8 @@ func (e *AnySignature) UnmarshalBCS(des *bcs.Deserializer) {
 		e.Signature = &Secp256k1Signature{}
 	case AnySignatureVariantSlhDsaSha2128s:
 		e.Signature = &SlhDsaSha2128sSignature{}
+	case AnySignatureVariantMlDsa44:
+		e.Signature = &MlDsa44Signature{}
 	default:
 		des.SetError(fmt.Errorf("unknown signature variant: %d", e.Variant))
 		return

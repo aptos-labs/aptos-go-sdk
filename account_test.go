@@ -187,3 +187,93 @@ func TestNewSecp256k1Account(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, auth.Verify(msg))
 }
+
+func TestNewMlDsa44Account(t *testing.T) {
+	t.Parallel()
+	account, err := NewMlDsa44Account()
+	require.NoError(t, err)
+	require.NotNil(t, account)
+	assert.NotEqual(t, AccountAddress{}, account.Address)
+	assert.Equal(t, account.AuthKey().Bytes(), account.Address[:])
+
+	msg := []byte("ml-dsa-44 test")
+	auth, err := account.Signer.Sign(msg)
+	require.NoError(t, err)
+	assert.True(t, auth.Verify(msg))
+	assert.False(t, auth.Verify([]byte("wrong")))
+
+	privStr, err := account.PrivateKeyString()
+	require.NoError(t, err)
+	assert.True(t, strings.HasPrefix(privStr, "ml-dsa-44-priv-0x"), "unexpected AIP-80 prefix: %q", privStr)
+}
+
+func TestNewMlDsa44AccountFromMnemonic(t *testing.T) {
+	t.Parallel()
+	const abandonMnemonic = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about"
+	const petraMnemonic = "shoot island position soft burden budget tooth cruel issue economy destroy above"
+
+	a1, err := NewMlDsa44AccountFromMnemonic(abandonMnemonic)
+	require.NoError(t, err)
+	a2, err := NewMlDsa44AccountFromDerivationPath(abandonMnemonic, crypto.DefaultDerivationPath)
+	require.NoError(t, err)
+	assert.Equal(t, a1.Address, a2.Address)
+	assert.Equal(t, "0x61077e18ad8425a66da02390aaba0ad8e45e557c7b62c3819cac395c75f5ac47", a1.Address.StringLong())
+
+	_, err = NewMlDsa44AccountFromDerivationPath(abandonMnemonic, "m/44'/637'/0'/0'/0")
+	require.Error(t, err, "non-hardened final segment must be rejected for ML-DSA-44")
+
+	petra0, err := NewMlDsa44AccountFromMnemonic(petraMnemonic)
+	require.NoError(t, err)
+	assert.Equal(t, "0x615700dfe38d7d9d81e8a7e812039a33fcbd5348d09c6bbcda4459c68d74764a", petra0.Address.StringLong())
+
+	petra1, err := NewMlDsa44AccountFromMnemonic(petraMnemonic, "m/44'/637'/1'/0'/0'")
+	require.NoError(t, err)
+	assert.Equal(t, "0x21b683818bf0dd39444ed9155643026c960c9ff334c3bc55e86a55be61937dac", petra1.Address.StringLong())
+
+	// Whitespace and casing normalization must produce the same address.
+	messy := "  " + strings.ReplaceAll(strings.ToUpper(petraMnemonic), " ", "   \t\n  ") + "  "
+	normalized, err := NewMlDsa44AccountFromMnemonic(messy)
+	require.NoError(t, err)
+	assert.Equal(t, petra0.Address, normalized.Address)
+}
+
+func TestMlDsa44SignedTransaction(t *testing.T) {
+	t.Parallel()
+	sender, err := NewMlDsa44Account()
+	require.NoError(t, err)
+	receiver, err := NewEd25519Account()
+	require.NoError(t, err)
+
+	payload, err := CoinTransferPayload(nil, receiver.Address, 10_000)
+	require.NoError(t, err)
+	txn := RawTransaction{
+		Sender:                     sender.Address,
+		SequenceNumber:             1,
+		Payload:                    TransactionPayload{Payload: payload},
+		MaxGasAmount:               1000,
+		GasUnitPrice:               2000,
+		ExpirationTimestampSeconds: 1714158778,
+		ChainId:                    4,
+	}
+	signedTxn, err := txn.SignedTransaction(sender)
+	require.NoError(t, err)
+	assert.Equal(t, TransactionAuthenticatorSingleSender, signedTxn.Authenticator.Variant)
+	require.NoError(t, signedTxn.Verify())
+
+	serialized, err := bcs.Serialize(signedTxn)
+	require.NoError(t, err)
+	deserialized := &SignedTransaction{}
+	require.NoError(t, bcs.Deserialize(deserialized, serialized))
+	require.NoError(t, deserialized.Verify())
+	reserialized, err := bcs.Serialize(deserialized)
+	require.NoError(t, err)
+	assert.Equal(t, serialized, reserialized)
+
+	// Simulation must use a 2,420-zero-byte placeholder signature so the BCS
+	// transaction size matches a real signed transaction.
+	simTxn, err := txn.SignedTransactionWithAuthenticator(sender.SimulationAuthenticator())
+	require.NoError(t, err)
+	simSerialized, err := bcs.Serialize(simTxn)
+	require.NoError(t, err)
+	assert.Len(t, simSerialized, len(serialized))
+}

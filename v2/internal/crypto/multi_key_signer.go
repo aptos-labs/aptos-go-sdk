@@ -17,14 +17,14 @@ const MaxTransactionSizeBytes = 64 * 1024
 // authenticator on its own, would exceed [MaxTransactionSizeBytes].
 var ErrTransactionTooLarge = errors.New("transaction too large")
 
-// MultiKeySigner signs for a [MultiKey] account (e.g. a mixed Ed25519 + SLH-DSA-SHA2-128s
-// account) with the private keys it holds.
+// MultiKeySigner signs for a [MultiKey] account (e.g. a mixed Ed25519 + ML-DSA-44 or
+// SLH-DSA-SHA2-128s account) with the private keys it holds.
 //
 // Exactly [MultiKey.SignaturesRequired] of the held keys sign (so at least that many keys
-// must be provided): non-SLH-DSA keys are preferred, since SLH-DSA-SHA2-128s signatures
-// are 7,856 bytes, then lower key indices. [MultiKeySigner.SimulationAuthenticator] uses
-// the same keys. Use it with account.FromSigner to get an account whose address is the MultiKey
-// authentication key.
+// must be provided): smaller signatures are preferred first (e.g. 64-byte Ed25519/Secp256k1
+// before 2,420-byte ML-DSA-44 before 7,856-byte SLH-DSA-SHA2-128s), then lower key indices.
+// [MultiKeySigner.SimulationAuthenticator] uses the same keys. Use it with
+// account.FromSigner to get an account whose address is the MultiKey authentication key.
 //
 // Implements [Signer].
 type MultiKeySigner struct {
@@ -34,8 +34,8 @@ type MultiKeySigner struct {
 }
 
 // NewMultiKeySigner creates a [MultiKeySigner] for publicKey from signers keyed by their
-// index in publicKey.PubKeys. Ed25519, Secp256k1 and SLH-DSA-SHA2-128s private keys
-// are accepted (each signs as a SingleKey [AnySignature]).
+// index in publicKey.PubKeys. Ed25519, Secp256k1, ML-DSA-44, and SLH-DSA-SHA2-128s private
+// keys are accepted (each signs as a SingleKey [AnySignature]).
 //
 // Only SignaturesRequired of the signers are used to sign (see [MultiKeySigner]).
 //
@@ -58,7 +58,7 @@ func NewMultiKeySigner(publicKey *MultiKey, signers map[uint8]MessageSigner) (*M
 	}
 
 	held := make(map[uint8]*SingleSigner, len(signers))
-	isSlhDsa := make(map[uint8]bool, len(signers))
+	sigSizes := make(map[uint8]int, len(signers))
 	candidates := make([]uint8, 0, len(signers))
 	for index, signer := range signers {
 		if int(index) >= numKeys {
@@ -77,16 +77,16 @@ func NewMultiKeySigner(publicKey *MultiKey, signers map[uint8]MessageSigner) (*M
 			return nil, fmt.Errorf("multi key signer: signer public key does not match public key at index %d", index)
 		}
 		held[index] = single
-		isSlhDsa[index] = pubKey.Variant == AnyPublicKeyVariantSlhDsaSha2_128s
+		sigSizes[index] = len(single.EmptySignature().Bytes())
 		candidates = append(candidates, index)
 	}
 
-	// Sign with only SignaturesRequired keys: prefer small (non-SLH-DSA) signatures, then
+	// Sign with only SignaturesRequired keys: prefer smaller signatures first, then
 	// lower indices, so the authenticator is as small as possible and deterministic.
 	sort.Slice(candidates, func(i, j int) bool {
 		a, b := candidates[i], candidates[j]
-		if isSlhDsa[a] != isSlhDsa[b] {
-			return !isSlhDsa[a]
+		if sigSizes[a] != sigSizes[b] {
+			return sigSizes[a] < sigSizes[b]
 		}
 		return a < b
 	})
@@ -122,7 +122,7 @@ func NewMultiKeySigner(publicKey *MultiKey, signers map[uint8]MessageSigner) (*M
 // panics on unknown key types, so they are rejected up front.
 func toMultiKeySingleSigner(signer MessageSigner) (*SingleSigner, error) {
 	switch s := signer.(type) {
-	case *Ed25519PrivateKey, *Secp256k1PrivateKey, *SlhDsaPrivateKey:
+	case *Ed25519PrivateKey, *Secp256k1PrivateKey, *SlhDsaPrivateKey, *MlDsa44PrivateKey:
 		return NewSingleSigner(s), nil
 	case nil:
 		return nil, errors.New("signer is nil")

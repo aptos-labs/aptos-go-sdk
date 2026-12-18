@@ -39,6 +39,31 @@ func SlhDsaPrivateKeyFromDerivationPath(mnemonic, path, passphrase string) (*Slh
 	return key, nil
 }
 
+// MlDsa44PrivateKeyFromDerivationPath derives an ML-DSA-44 private key from a
+// BIP-39 mnemonic and a strict Aptos BIP-44 hardened derivation path
+// (m/44'/637'/a'/c'/i'): SLIP-0010 with the custom "ML-DSA-44 seed" HMAC key,
+// outputting ξ = k_d (32 bytes). Only fully hardened paths are supported, as
+// ML-DSA has no key homomorphism.
+func MlDsa44PrivateKeyFromDerivationPath(mnemonic, path, passphrase string) (*MlDsa44PrivateKey, error) {
+	seed, err := hd.MnemonicToSeed(mnemonic, passphrase)
+	if err != nil {
+		return nil, err
+	}
+	defer clear(seed)
+
+	privateKeyBytes, err := hd.DeriveMlDsa44PrivateKey(path, seed)
+	if err != nil {
+		return nil, err
+	}
+	defer clear(privateKeyBytes)
+
+	key := &MlDsa44PrivateKey{}
+	if err := key.FromBytes(privateKeyBytes); err != nil {
+		return nil, fmt.Errorf("failed to load derived ML-DSA-44 key: %w", err)
+	}
+	return key, nil
+}
+
 // Ed25519PrivateKeyFromDerivationPath derives a legacy Ed25519 private key from a
 // BIP-39 mnemonic and Aptos BIP-44 hardened path (e.g. m/44'/637'/0'/0'/0').
 func Ed25519PrivateKeyFromDerivationPath(mnemonic, path, passphrase string) (*Ed25519PrivateKey, error) {

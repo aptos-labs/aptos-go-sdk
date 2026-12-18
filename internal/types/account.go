@@ -141,6 +141,41 @@ func NewSlhDsaSha2128sAccountFromDerivationPath(mnemonic, path string) (*Account
 	return NewAccountFromSigner(crypto.NewSingleSigner(privateKey))
 }
 
+// NewMlDsa44Account creates an account with a new random ML-DSA-44 (FIPS 204
+// post-quantum) private key, wrapped as a SingleKey signer.
+func NewMlDsa44Account() (*Account, error) {
+	privateKey, err := crypto.GenerateMlDsa44PrivateKey()
+	if err != nil {
+		return nil, err
+	}
+	signer := crypto.NewSingleSigner(privateKey)
+	return NewAccountFromSigner(signer)
+}
+
+// NewMlDsa44AccountFromMnemonic creates an ML-DSA-44 account from a BIP-39
+// mnemonic. When path is omitted, the default Aptos path m/44'/637'/0'/0'/0'
+// is used. Only fully hardened paths are supported.
+func NewMlDsa44AccountFromMnemonic(mnemonic string, path ...string) (*Account, error) {
+	if len(path) > 1 {
+		return nil, errors.New("only one derivation path may be provided")
+	}
+	derivationPath := crypto.DefaultDerivationPath
+	if len(path) > 0 {
+		derivationPath = path[0]
+	}
+	return NewMlDsa44AccountFromDerivationPath(mnemonic, derivationPath)
+}
+
+// NewMlDsa44AccountFromDerivationPath creates an ML-DSA-44 account from a
+// mnemonic and a fully hardened derivation path.
+func NewMlDsa44AccountFromDerivationPath(mnemonic, path string) (*Account, error) {
+	privateKey, err := crypto.MlDsa44PrivateKeyFromDerivationPath(mnemonic, path, "")
+	if err != nil {
+		return nil, err
+	}
+	return NewAccountFromSigner(crypto.NewSingleSigner(privateKey))
+}
+
 // NewEd25519AccountFromMnemonic creates a legacy Ed25519 account from a BIP-39 mnemonic.
 // When path is omitted, the default Aptos path m/44'/637'/0'/0'/0' is used.
 func NewEd25519AccountFromMnemonic(mnemonic string, path ...string) (*Account, error) {
@@ -193,6 +228,8 @@ func (account *Account) PrivateKeyString() (string, error) {
 		case *crypto.Secp256k1PrivateKey:
 			return innerSigner.ToAIP80()
 		case *crypto.SlhDsaSha2128sPrivateKey:
+			return innerSigner.ToAIP80()
+		case *crypto.MlDsa44PrivateKey:
 			return innerSigner.ToAIP80()
 		}
 	}

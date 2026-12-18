@@ -68,6 +68,22 @@ func NewSlhDsaSha2128sAccountFromDerivationPath(mnemonic, path string) (*Account
 	return types.NewSlhDsaSha2128sAccountFromDerivationPath(mnemonic, path)
 }
 
+// NewMlDsa44Account creates an ML-DSA-44 (post-quantum, FIPS 204) SingleKey account
+func NewMlDsa44Account() (*Account, error) {
+	return types.NewMlDsa44Account()
+}
+
+// NewMlDsa44AccountFromMnemonic creates an ML-DSA-44 account from a BIP-39 mnemonic.
+// When path is omitted, the default Aptos path m/44'/637'/0'/0'/0' is used.
+func NewMlDsa44AccountFromMnemonic(mnemonic string, path ...string) (*Account, error) {
+	return types.NewMlDsa44AccountFromMnemonic(mnemonic, path...)
+}
+
+// NewMlDsa44AccountFromDerivationPath creates an ML-DSA-44 account from a mnemonic and fully hardened path.
+func NewMlDsa44AccountFromDerivationPath(mnemonic, path string) (*Account, error) {
+	return types.NewMlDsa44AccountFromDerivationPath(mnemonic, path)
+}
+
 // NewEd25519AccountFromMnemonic creates a legacy Ed25519 account from a BIP-39 mnemonic.
 // When path is omitted, the default Aptos path m/44'/637'/0'/0'/0' is used.
 func NewEd25519AccountFromMnemonic(mnemonic string, path ...string) (*Account, error) {

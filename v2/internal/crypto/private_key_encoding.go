@@ -66,3 +66,16 @@ func (key *SlhDsaPrivateKey) MarshalJSON() ([]byte, error) {
 func (key *SlhDsaPrivateKey) GobEncode() ([]byte, error) {
 	return nil, errPrivateKeyNotSerializable("SlhDsaPrivateKey")
 }
+
+// MarshalJSON always returns [ErrPrivateKeyNotSerializable], so encoding/json never
+// writes out the private key (by default it would encode the exported key material).
+// Use [MlDsa44PrivateKey.ToAIP80] to export the key deliberately.
+func (key *MlDsa44PrivateKey) MarshalJSON() ([]byte, error) {
+	return nil, errPrivateKeyNotSerializable("MlDsa44PrivateKey")
+}
+
+// GobEncode always returns [ErrPrivateKeyNotSerializable], so encoding/gob never
+// writes out the private key. Use [MlDsa44PrivateKey.ToAIP80] to export the key deliberately.
+func (key *MlDsa44PrivateKey) GobEncode() ([]byte, error) {
+	return nil, errPrivateKeyNotSerializable("MlDsa44PrivateKey")
+}
