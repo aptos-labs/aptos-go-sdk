@@ -17,6 +17,7 @@ const (
 	PrivateKeyVariantSecp256k1 PrivateKeyVariant = "secp256k1"
 	PrivateKeyVariantSecp256r1 PrivateKeyVariant = "secp256r1"
 	PrivateKeyVariantSlhDsa    PrivateKeyVariant = "slh-dsa-sha2-128s"
+	PrivateKeyVariantMlDsa44   PrivateKeyVariant = "ml-dsa-44"
 )
 
 // AIP80Prefixes maps key variants to their AIP-80 prefix strings.
@@ -26,6 +27,7 @@ var AIP80Prefixes = map[PrivateKeyVariant]string{
 	PrivateKeyVariantSecp256k1: "secp256k1-priv-",
 	PrivateKeyVariantSecp256r1: "secp256r1-priv-",
 	PrivateKeyVariantSlhDsa:    "slh-dsa-sha2-128s-priv-",
+	PrivateKeyVariantMlDsa44:   "ml-dsa-44-priv-",
 }
 
 // FormatPrivateKey formats a private key to AIP-80 compliant string.

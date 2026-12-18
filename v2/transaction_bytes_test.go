@@ -47,13 +47,15 @@ func signedTxnFixtures(t *testing.T) map[string][]byte {
 	require.NoError(t, err)
 	slh, err := account.NewSlhDsaSha2128s()
 	require.NoError(t, err)
+	mlDsa, err := account.NewMlDsa44()
+	require.NoError(t, err)
 	second, err := account.NewEd25519()
 	require.NoError(t, err)
 	feePayer, err := account.NewEd25519SingleKey()
 	require.NoError(t, err)
 
 	out := map[string][]byte{}
-	for name, acct := range map[string]*account.Account{"ed25519": ed, "ed25519_single_key": edSingle, "secp256k1": secp, "slh_dsa": slh} {
+	for name, acct := range map[string]*account.Account{"ed25519": ed, "ed25519_single_key": edSingle, "secp256k1": secp, "slh_dsa": slh, "ml_dsa_44": mlDsa} {
 		signed, err := aptos.SignTransaction(acct, offlineRawTxn(t, acct.Address()))
 		require.NoError(t, err)
 		out[name] = mustBytes(t, signed)

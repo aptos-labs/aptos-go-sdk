@@ -1,5 +1,5 @@
 // Package hd implements BIP-39 mnemonic handling and SLIP-0010 key derivation
-// (Ed25519 and SLH-DSA-SHA2-128s) for Aptos hierarchical deterministic wallets.
+// (Ed25519, SLH-DSA-SHA2-128s, and ML-DSA-44) for Aptos hierarchical deterministic wallets.
 package hd
 
 import (
@@ -37,6 +37,13 @@ const (
 	// length: SK seed (16) || PRF seed (16) || PK seed (16). The PK root (the remaining
 	// 16 bytes of the FIPS 205 secret key) is derived from these and not stored.
 	SlhDsaSha2128sPrivateKeyLength = 48
+
+	// Slip10MlDsa44Seed is the ML-DSA-44 SLIP-0010 root HMAC key ("curve" parameter)
+	// per https://alinush.github.io/bip-32#ml-dsa-observation (14 bytes ASCII).
+	Slip10MlDsa44Seed = "ML-DSA-44 seed"
+
+	// MlDsa44PrivateKeyLength is the ML-DSA-44 FIPS 204 key generation seed ξ length (32 bytes).
+	MlDsa44PrivateKeyLength = 32
 )
 
 var (
@@ -127,6 +134,7 @@ func ckdPriv(parent derivedKeys, index uint32) derivedKeys {
 	binary.BigEndian.PutUint32(indexBytes, index)
 
 	data := make([]byte, 1+len(parent.key)+4)
+	defer clear(data)
 	data[0] = 0x00
 	copy(data[1:], parent.key)
 	copy(data[1+len(parent.key):], indexBytes)
@@ -148,6 +156,14 @@ func IsValidSlhDsaHardenedPath(path string) bool {
 		}
 	}
 	return true
+}
+
+// IsValidMlDsa44HardenedPath reports whether path matches the strict Aptos
+// BIP-44 hardened path format m/44'/637'/{account}'/{change}'/{address}' with
+// every segment hardened and within [0, HardenedOffset). ML-DSA has no key
+// homomorphism, so only hardened derivation is supported.
+func IsValidMlDsa44HardenedPath(path string) bool {
+	return IsValidSlhDsaHardenedPath(path)
 }
 
 func parseRawHardenedPath(path string) ([]uint32, error) {
@@ -219,6 +235,41 @@ func DeriveSlhDsaSha2128sPrivateKey(path string, seed []byte) ([]byte, error) {
 		return nil, fmt.Errorf("invalid Aptos SLH-DSA hardened derivation path: %q", path)
 	}
 	return deriveSlhDsaSha2128sRaw(path, seed)
+}
+
+// deriveMlDsa44Raw performs SLIP-0010 derivation with the custom "ML-DSA-44 seed"
+// HMAC key for any fully hardened path (including "m"), outputting ξ = k_d (32
+// bytes directly, discarding the chain code). Exported callers should use
+// [DeriveMlDsa44PrivateKey], which enforces the Aptos m/44'/637'/a'/c'/i' format.
+func deriveMlDsa44Raw(path string, seed []byte) ([]byte, error) {
+	segments, err := parseRawHardenedPath(path)
+	if err != nil {
+		return nil, err
+	}
+	current := deriveKey([]byte(Slip10MlDsa44Seed), seed)
+	for _, segment := range segments {
+		next := ckdPriv(current, segment+HardenedOffset)
+		clear(current.key)
+		clear(current.chainCode)
+		current = next
+	}
+	defer func() {
+		clear(current.key)
+		clear(current.chainCode)
+	}()
+	out := make([]byte, MlDsa44PrivateKeyLength)
+	copy(out, current.key)
+	return out, nil
+}
+
+// DeriveMlDsa44PrivateKey derives the 32-byte ML-DSA-44 FIPS 204 seed ξ from a
+// BIP-39 seed and a strict Aptos BIP-44 hardened path (m/44'/637'/a'/c'/i'):
+// SLIP-0010 with the custom "ML-DSA-44 seed" HMAC key, outputting ξ = k_d.
+func DeriveMlDsa44PrivateKey(path string, seed []byte) ([]byte, error) {
+	if !IsValidMlDsa44HardenedPath(path) {
+		return nil, fmt.Errorf("invalid Aptos ML-DSA-44 hardened derivation path: %q", path)
+	}
+	return deriveMlDsa44Raw(path, seed)
 }
 
 // DeriveEd25519PrivateKey derives a 32-byte Ed25519 seed from a BIP-39 seed and hardened path.

@@ -260,3 +260,77 @@ func TestFromSlhDsaSha2128sDerivationPathErrors(t *testing.T) {
 		t.Fatal("expected error when multiple DerivationConfig values are provided")
 	}
 }
+
+func TestFromMlDsa44Mnemonic(t *testing.T) {
+	t.Parallel()
+	const petraMnemonic = "shoot island position soft burden budget tooth cruel issue economy destroy above"
+	const wantPetra0 = "0x615700dfe38d7d9d81e8a7e812039a33fcbd5348d09c6bbcda4459c68d74764a"
+	const wantPetra1 = "0x21b683818bf0dd39444ed9155643026c960c9ff334c3bc55e86a55be61937dac"
+	const wantAbandon0 = "0x61077e18ad8425a66da02390aaba0ad8e45e557c7b62c3819cac395c75f5ac47"
+
+	acc, err := FromMlDsa44Mnemonic(petraMnemonic)
+	if err != nil {
+		t.Fatalf("FromMlDsa44Mnemonic() error = %v", err)
+	}
+	if acc.Address().String() != wantPetra0 {
+		t.Errorf("Address() = %s, want %s", acc.Address().String(), wantPetra0)
+	}
+
+	acc1, err := FromMlDsa44DerivationPath(petraMnemonic, "m/44'/637'/1'/0'/0'")
+	if err != nil {
+		t.Fatalf("FromMlDsa44DerivationPath() error = %v", err)
+	}
+	if acc1.Address().String() != wantPetra1 {
+		t.Errorf("Address(account 1) = %s, want %s", acc1.Address().String(), wantPetra1)
+	}
+
+	abandonAcc, err := FromMlDsa44Mnemonic(testMnemonic)
+	if err != nil {
+		t.Fatalf("FromMlDsa44Mnemonic(abandon) error = %v", err)
+	}
+	if abandonAcc.Address().String() != wantAbandon0 {
+		t.Errorf("Address(abandon) = %s, want %s", abandonAcc.Address().String(), wantAbandon0)
+	}
+
+	// Whitespace and casing normalization.
+	messy := "  " + strings.ReplaceAll(strings.ToUpper(petraMnemonic), " ", "   \t\n  ") + "  "
+	normalized, err := FromMlDsa44Mnemonic(messy)
+	if err != nil {
+		t.Fatalf("FromMlDsa44Mnemonic(normalized) error = %v", err)
+	}
+	if normalized.Address().String() != wantPetra0 {
+		t.Errorf("normalized Address() = %s, want %s", normalized.Address().String(), wantPetra0)
+	}
+
+	// Passphrase changes address.
+	accPass, err := FromMlDsa44Mnemonic(testMnemonic, &DerivationConfig{Passphrase: "secret"})
+	if err != nil {
+		t.Fatalf("FromMlDsa44Mnemonic(passphrase) error = %v", err)
+	}
+	if accPass.Address() == abandonAcc.Address() {
+		t.Fatal("passphrase should change the derived ML-DSA-44 address")
+	}
+
+	// Sign and verify with derived account.
+	msg := []byte("aptos ml-dsa-44 mnemonic derivation")
+	auth, err := acc.Sign(msg)
+	if err != nil {
+		t.Fatalf("Sign() error = %v", err)
+	}
+	if !auth.Verify(msg) {
+		t.Fatal("derived ML-DSA-44 account signature verification failed")
+	}
+
+	// Error cases.
+	for _, badPath := range []string{"m/44'/637'/0'/0'/0", "m/44'/637'/0'/0/0'", "m/44'/60'/0'/0'/0'", "m/44'/637'/2147483648'/0'/0'"} {
+		if _, err := FromMlDsa44DerivationPath(testMnemonic, badPath); err == nil {
+			t.Errorf("expected error for invalid ML-DSA-44 path %q", badPath)
+		}
+	}
+	if _, err := FromMlDsa44DerivationPath(testMnemonic, DefaultDerivationPath, &DerivationConfig{}, &DerivationConfig{}); err == nil {
+		t.Fatal("expected error when multiple DerivationConfig values are provided")
+	}
+	if _, err := FromMlDsa44Mnemonic("invalid mnemonic phrase"); err == nil {
+		t.Fatal("expected error for invalid mnemonic")
+	}
+}

@@ -369,12 +369,59 @@ func TestNewAccountFromSignerRejectsUninitializedKeys(t *testing.T) {
 	_, err = NewAccountFromSigner(crypto.NewSingleSigner(cleared))
 	require.Error(t, err)
 
+	_, err = NewAccountFromSigner(crypto.NewSingleSigner(&crypto.MlDsa44PrivateKey{}))
+	require.Error(t, err)
+
+	clearedMl, err := crypto.GenerateMlDsa44PrivateKey()
+	require.NoError(t, err)
+	clearedMl.Clear()
+	_, err = NewAccountFromSigner(crypto.NewSingleSigner(clearedMl))
+	require.Error(t, err)
+
 	_, err = NewAccountFromSigner(nil)
 	require.Error(t, err)
 
 	// An explicit address is still accepted as-is (e.g. after key rotation).
 	_, err = NewAccountFromSigner(crypto.NewSingleSigner(&crypto.SlhDsaSha2128sPrivateKey{}), AccountOne)
 	require.NoError(t, err)
+}
+
+func TestGenerateMlDsa44Account(t *testing.T) {
+	t.Parallel()
+	message := []byte{0x12, 0x34}
+	account, err := NewMlDsa44Account()
+	require.NoError(t, err)
+	output, err := account.Sign(message)
+	require.NoError(t, err)
+	assert.Equal(t, crypto.AccountAuthenticatorSingleSender, output.Variant)
+	assert.True(t, output.Auth.Verify(message))
+	assert.Equal(t, account.AuthKey()[:], account.Address[:])
+
+	inner, ok := account.MessageSigner()
+	require.True(t, ok)
+	mlKey, ok := inner.(*crypto.MlDsa44PrivateKey)
+	require.True(t, ok)
+	assert.Len(t, mlKey.Bytes(), crypto.MlDsa44PrivateKeyLength)
+
+	privStr, err := account.PrivateKeyString()
+	require.NoError(t, err)
+	expected, err := mlKey.ToAIP80()
+	require.NoError(t, err)
+	assert.Equal(t, expected, privStr)
+	assert.Contains(t, privStr, "ml-dsa-44-priv-0x")
+}
+
+func TestNewMlDsa44AccountFromMnemonicErrors(t *testing.T) {
+	t.Parallel()
+	const mnemonic = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about"
+	_, err := NewMlDsa44AccountFromMnemonic(mnemonic, crypto.DefaultDerivationPath, "m/44'/637'/1'/0'/0'")
+	require.Error(t, err)
+	_, err = NewMlDsa44AccountFromMnemonic("not a valid mnemonic phrase")
+	require.Error(t, err)
+	_, err = NewMlDsa44AccountFromDerivationPath(mnemonic, "m/44'/637'/0'/0'/0")
+	require.Error(t, err)
+	_, err = NewMlDsa44AccountFromDerivationPath("not a valid mnemonic phrase", crypto.DefaultDerivationPath)
+	require.Error(t, err)
 }
 
 // customAuthKeySigner is a custom crypto.Signer (not one of the SDK's own signers)

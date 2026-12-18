@@ -181,3 +181,19 @@ func TestSlhDsaPrivateKeyFromDerivationPathReexports(t *testing.T) {
 	assert.Equal(t, key1.Bytes(), key2.Bytes())
 	assert.Equal(t, wantAddr, NewSlhDsaSingleSigner(key1).AuthKey().ToHex())
 }
+
+func TestMlDsa44Reexports(t *testing.T) {
+	t.Parallel()
+	const petraMnemonic = "shoot island position soft burden budget tooth cruel issue economy destroy above"
+	const wantAddr = "0x615700dfe38d7d9d81e8a7e812039a33fcbd5348d09c6bbcda4459c68d74764a"
+
+	key, err := MlDsa44PrivateKeyFromDerivationPath(petraMnemonic, DefaultDerivationPath, "")
+	require.NoError(t, err)
+	assert.Equal(t, wantAddr, NewMlDsa44SingleSigner(key).AuthKey().ToHex())
+	assert.Equal(t, uint32(6), uint32(AnyPublicKeyVariantMlDsa44))
+	assert.Equal(t, uint32(5), uint32(AnySignatureVariantMlDsa44))
+	assert.Equal(t, 32, MlDsa44PrivateKeySize)
+	assert.Equal(t, 1312, MlDsa44PublicKeySize)
+	assert.Equal(t, 2420, MlDsa44SignatureSize)
+	assert.Equal(t, "ml-dsa-44", string(PrivateKeyVariantMlDsa44))
+}

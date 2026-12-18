@@ -161,6 +161,8 @@ func (s *SingleSigner) signatureVariant() AnySignatureVariant {
 		panic("secp256r1 keys cannot be used for direct signing; use WebAuthn authentication instead")
 	case *SlhDsaPrivateKey:
 		return AnySignatureVariantSlhDsaSha2_128s
+	case *MlDsa44PrivateKey:
+		return AnySignatureVariantMlDsa44
 	default:
 		// Panic on unknown types to catch programming errors early
 		// rather than silently producing invalid signatures
@@ -178,6 +180,8 @@ func (s *SingleSigner) publicKeyVariant() AnyPublicKeyVariant {
 		return AnyPublicKeyVariantSecp256r1
 	case *SlhDsaPrivateKey:
 		return AnyPublicKeyVariantSlhDsaSha2_128s
+	case *MlDsa44PrivateKey:
+		return AnyPublicKeyVariantMlDsa44
 	default:
 		// Panic on unknown types to catch programming errors early
 		// rather than silently producing invalid public keys
@@ -195,6 +199,7 @@ const (
 	AnyPublicKeyVariantKeyless          AnyPublicKeyVariant = 3
 	AnyPublicKeyVariantFederatedKeyless AnyPublicKeyVariant = 4
 	AnyPublicKeyVariantSlhDsaSha2_128s  AnyPublicKeyVariant = 5
+	AnyPublicKeyVariantMlDsa44          AnyPublicKeyVariant = 6
 )
 
 // AnyPublicKey wraps different public key types for use with SingleSigner.
@@ -220,6 +225,8 @@ func ToAnyPublicKey(key VerifyingKey) (*AnyPublicKey, error) {
 		return &AnyPublicKey{Variant: AnyPublicKeyVariantSecp256r1, PubKey: k}, nil
 	case *SlhDsaPublicKey:
 		return &AnyPublicKey{Variant: AnyPublicKeyVariantSlhDsaSha2_128s, PubKey: k}, nil
+	case *MlDsa44PublicKey:
+		return &AnyPublicKey{Variant: AnyPublicKeyVariantMlDsa44, PubKey: k}, nil
 	case *AnyPublicKey:
 		return k, nil
 	default:
@@ -339,6 +346,8 @@ func (key *AnyPublicKey) UnmarshalBCS(des *bcs.Deserializer) {
 		key.PubKey = &FederatedKeylessPublicKey{}
 	case AnyPublicKeyVariantSlhDsaSha2_128s:
 		key.PubKey = &SlhDsaPublicKey{}
+	case AnyPublicKeyVariantMlDsa44:
+		key.PubKey = &MlDsa44PublicKey{}
 	default:
 		des.SetError(fmt.Errorf("unknown public key variant: %d", key.Variant))
 		return
@@ -355,6 +364,7 @@ const (
 	AnySignatureVariantWebAuthn        AnySignatureVariant = 2
 	AnySignatureVariantKeyless         AnySignatureVariant = 3
 	AnySignatureVariantSlhDsaSha2_128s AnySignatureVariant = 4
+	AnySignatureVariantMlDsa44         AnySignatureVariant = 5
 )
 
 // AnySignature wraps different signature types for use with SingleSigner.
@@ -432,6 +442,8 @@ func (e *AnySignature) UnmarshalBCS(des *bcs.Deserializer) {
 		e.Signature = &KeylessSignature{}
 	case AnySignatureVariantSlhDsaSha2_128s:
 		e.Signature = &SlhDsaSignature{}
+	case AnySignatureVariantMlDsa44:
+		e.Signature = &MlDsa44Signature{}
 	default:
 		des.SetError(fmt.Errorf("unknown signature variant: %d", e.Variant))
 		return

@@ -908,8 +908,94 @@ func TestFromSignerRejectsUninitializedKeys(t *testing.T) {
 		t.Error("FromSigner accepted a cleared SLH-DSA key")
 	}
 
+	if _, err := FromSigner(crypto.NewSingleSigner(&crypto.MlDsa44PrivateKey{})); err == nil {
+		t.Error("FromSigner accepted a zero-value ML-DSA-44 key")
+	}
+
+	clearedMl, err := crypto.GenerateMlDsa44PrivateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	clearedMl.Clear()
+	if _, err := FromSigner(crypto.NewSingleSigner(clearedMl)); err == nil {
+		t.Error("FromSigner accepted a cleared ML-DSA-44 key")
+	}
+
 	if _, err := FromSigner(nil); err == nil {
 		t.Error("FromSigner accepted a nil signer")
+	}
+}
+
+func TestMlDsa44AccountAndAIP80RoundTrip(t *testing.T) {
+	t.Parallel()
+	const wantAIP80 = "ml-dsa-44-priv-0x000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+
+	acc, err := FromAIP80(wantAIP80)
+	if err != nil {
+		t.Fatalf("FromAIP80() error = %v", err)
+	}
+
+	aip80, err := acc.ToAIP80()
+	if err != nil {
+		t.Fatalf("ToAIP80() error = %v", err)
+	}
+	if aip80 != wantAIP80 {
+		t.Errorf("ToAIP80() = %q, want %q", aip80, wantAIP80)
+	}
+
+	// FromPrivateKeyHex must also detect AIP-80 ML-DSA-44 keys.
+	accFromHex, err := FromPrivateKeyHex(wantAIP80)
+	if err != nil {
+		t.Fatalf("FromPrivateKeyHex(AIP80) error = %v", err)
+	}
+	if accFromHex.Address() != acc.Address() {
+		t.Errorf("Address mismatch: %s != %s", accFromHex.Address(), acc.Address())
+	}
+
+	// FromMlDsa44PrivateKey from raw 32-byte seed.
+	seedBytes := make([]byte, crypto.MlDsa44PrivateKeySize)
+	for i := range seedBytes {
+		seedBytes[i] = byte(i)
+	}
+	accFromBytes, err := FromMlDsa44PrivateKey(seedBytes)
+	if err != nil {
+		t.Fatalf("FromMlDsa44PrivateKey() error = %v", err)
+	}
+	if accFromBytes.Address() != acc.Address() {
+		t.Errorf("Address mismatch: %s != %s", accFromBytes.Address(), acc.Address())
+	}
+
+	// Reject wrong length seed.
+	if _, err := FromMlDsa44PrivateKey(seedBytes[:16]); err == nil {
+		t.Error("expected error for 16-byte ML-DSA-44 private key")
+	}
+
+	// Random account round-trip and sign/verify.
+	randomAcc, err := NewMlDsa44()
+	if err != nil {
+		t.Fatalf("NewMlDsa44() error = %v", err)
+	}
+	msg := []byte("hello ml-dsa-44 v2 account")
+	auth, err := randomAcc.Sign(msg)
+	if err != nil {
+		t.Fatalf("Sign() error = %v", err)
+	}
+	if !auth.Verify(msg) {
+		t.Error("Signature from NewMlDsa44 account should verify")
+	}
+	exported, err := randomAcc.ToAIP80()
+	if err != nil {
+		t.Fatalf("ToAIP80() error = %v", err)
+	}
+	if !strings.HasPrefix(exported, "ml-dsa-44-priv-") {
+		t.Errorf("expected ml-dsa-44-priv- prefix, got %q", exported)
+	}
+	restored, err := FromAIP80(exported)
+	if err != nil {
+		t.Fatalf("FromAIP80() error = %v", err)
+	}
+	if restored.Address() != randomAcc.Address() {
+		t.Error("Address mismatch after ML-DSA-44 ToAIP80/FromAIP80 round trip")
 	}
 }
 
