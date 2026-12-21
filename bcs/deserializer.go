@@ -95,7 +95,7 @@ func (des *Deserializer) Bool() bool {
 	case 1:
 		out = true
 	default:
-		des.setError("bad bool at [%des]: %x", des.pos-1, des.source[des.pos-1])
+		des.setError("bad bool at [%d]: %x", des.pos-1, des.source[des.pos-1])
 	}
 	return out
 }
