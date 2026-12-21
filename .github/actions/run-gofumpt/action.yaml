@@ -1,0 +1,15 @@
+name: "gofumpt formatting check"
+description: |
+  Check Go source formatting with gofumpt at the version pinned in mise.toml.
+
+runs:
+  using: composite
+  steps:
+    - uses: jdx/mise-action@c2a87611a18de5b3828c5652fe268e992400cb5c # v4.3.0
+      with:
+        install_args: "go gofumpt"
+        cache: true
+    - shell: bash
+      run: 'go vet ./...'
+    - shell: bash
+      run: 'mise run fmt-check'

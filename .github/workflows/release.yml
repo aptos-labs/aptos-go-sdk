@@ -1,0 +1,158 @@
+# Post-tag release workflow for aptos-go-sdk.
+#
+# Go modules are published to proxy.golang.org by pushing a signed, annotated
+# semver git tag at the repo root (`v1.Y.Z` for v1, `v2.Y.Z` for the `v2/`
+# major-version subdirectory; proxy.golang.org ignores `v2/vX.Y.Z` tags).
+#
+# To cut a release from an up-to-date, clean `main` checkout:
+#   git checkout main && git pull --ff-only origin main
+#   git tag -s vX.Y.Z -m "Release vX.Y.Z"
+#   git push origin vX.Y.Z
+#
+# Pushing the signed tag is the human release approval. This workflow verifies
+# the tag (semver format, GitHub-verified signed annotated tag, commit on main),
+# idempotently publishes the GitHub Release using `GITHUB_TOKEN`, and warms
+# proxy.golang.org for the corresponding Go module path.
+
+name: Release Go Module
+
+on:
+  push:
+    tags:
+      - "v[0-9]*.[0-9]*.[0-9]*"
+      - "!*/*"
+
+permissions: {}
+
+concurrency:
+  group: release-${{ github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    name: Verify signed release tag
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      tag: ${{ steps.validate.outputs.tag }}
+      commit_sha: ${{ steps.validate.outputs.commit_sha }}
+      prerelease: ${{ steps.validate.outputs.prerelease }}
+      module_path: ${{ steps.validate.outputs.module_path }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ github.ref }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Validate semver, signature, and main ancestry
+        id: validate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if ! [[ "$TAG" =~ ^v([0-9]+)\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.]+)?$ ]]; then
+            echo "::error::Invalid release tag '$TAG' (expected vMAJOR.MINOR.PATCH[-prerelease])"
+            exit 1
+          fi
+
+          MAJOR="${BASH_REMATCH[1]}"
+          if [[ "$MAJOR" == "2" ]]; then
+            MODULE_PATH="github.com/aptos-labs/aptos-go-sdk/v2"
+          elif [[ "$MAJOR" == "0" || "$MAJOR" == "1" ]]; then
+            MODULE_PATH="github.com/aptos-labs/aptos-go-sdk"
+          else
+            echo "::error::Unsupported major version '${MAJOR}' in tag '${TAG}' (expected v0/v1 or v2)"
+            exit 1
+          fi
+
+          REF_JSON=$(gh api "repos/${REPO}/git/ref/tags/${TAG}")
+          REF_TYPE=$(jq -r '.object.type' <<<"$REF_JSON")
+          TAG_OBJ_SHA=$(jq -r '.object.sha' <<<"$REF_JSON")
+          if [[ "$REF_TYPE" != "tag" ]]; then
+            echo "::error::Tag ${TAG} is lightweight (object.type=${REF_TYPE}). Releases require a signed annotated tag: git tag -s ${TAG} -m \"Release ${TAG}\" && git push origin ${TAG}"
+            exit 1
+          fi
+
+          TAG_JSON=$(gh api "repos/${REPO}/git/tags/${TAG_OBJ_SHA}")
+          VERIFIED=$(jq -r '.verification.verified' <<<"$TAG_JSON")
+          REASON=$(jq -r '.verification.reason // "unknown"' <<<"$TAG_JSON")
+          if [[ "$VERIFIED" != "true" ]]; then
+            echo "::error::Tag ${TAG} does not have a GitHub-verified signature (reason=${REASON}). Sign with a key registered to your GitHub account: git tag -s ${TAG} -m \"Release ${TAG}\""
+            exit 1
+          fi
+
+          TARGET_TYPE=$(jq -r '.object.type' <<<"$TAG_JSON")
+          COMMIT_SHA=$(jq -r '.object.sha' <<<"$TAG_JSON")
+          if [[ "$TARGET_TYPE" != "commit" || -z "$COMMIT_SHA" || "$COMMIT_SHA" == "null" ]]; then
+            echo "::error::Annotated tag ${TAG} targets ${TARGET_TYPE}, expected a commit."
+            exit 1
+          fi
+
+          git fetch --no-tags origin main
+          if ! git merge-base --is-ancestor "$COMMIT_SHA" FETCH_HEAD; then
+            echo "::error::Tagged commit ${COMMIT_SHA} is not an ancestor of origin/main."
+            exit 1
+          fi
+
+          if [[ "$TAG" == *-* ]]; then
+            PRERELEASE="true"
+          else
+            PRERELEASE="false"
+          fi
+
+          echo "Verified signed release tag: module=${MODULE_PATH}, tag=${TAG}, commit=${COMMIT_SHA}, prerelease=${PRERELEASE}"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "commit_sha=${COMMIT_SHA}" >> "$GITHUB_OUTPUT"
+          echo "prerelease=${PRERELEASE}" >> "$GITHUB_OUTPUT"
+          echo "module_path=${MODULE_PATH}" >> "$GITHUB_OUTPUT"
+
+  release:
+    name: Publish GitHub Release & warm Go proxy
+    runs-on: ubuntu-latest
+    needs: verify
+    permissions:
+      contents: write
+    steps:
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ needs.verify.outputs.tag }}
+          PRERELEASE: ${{ needs.verify.outputs.prerelease }}
+        run: |
+          set -euo pipefail
+          if gh api "repos/${REPO}/releases/tags/${TAG}" >/dev/null 2>&1; then
+            echo "GitHub Release for ${TAG} already exists; skipping creation."
+          else
+            gh api "repos/${REPO}/releases" \
+              --method POST \
+              -f tag_name="${TAG}" \
+              -f name="${TAG}" \
+              -F draft=false \
+              -F prerelease="${PRERELEASE}" \
+              -F generate_release_notes=true
+          fi
+
+      - name: Warm Go module proxy
+        env:
+          MODULE_PATH: ${{ needs.verify.outputs.module_path }}
+          TAG: ${{ needs.verify.outputs.tag }}
+        run: |
+          set -euo pipefail
+          PROXY_URL="https://proxy.golang.org/${MODULE_PATH}/@v/${TAG}.info"
+          echo "Warming Go proxy: ${PROXY_URL}"
+          for attempt in 1 2 3 4 5 6; do
+            if INFO=$(curl -fsS --max-time 15 "$PROXY_URL" 2>/dev/null); then
+              echo "Indexed on proxy.golang.org: ${INFO}"
+              exit 0
+            fi
+            if [[ "$attempt" -lt 6 ]]; then
+              echo "Attempt ${attempt}/6: waiting for proxy.golang.org to index ${MODULE_PATH}@${TAG}..."
+              sleep 5
+            fi
+          done
+          echo "::warning::proxy.golang.org did not index ${MODULE_PATH}@${TAG} after 6 attempts; verify manually at ${PROXY_URL}."
