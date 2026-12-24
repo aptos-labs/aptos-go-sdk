@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"reflect"
 	"strings"
 	"sync"
 
@@ -340,15 +339,10 @@ type MlDsa44PublicKey struct {
 }
 
 func (key *MlDsa44PublicKey) isInitialized() bool {
-	if key == nil || key.Inner == nil {
-		return false
-	}
-	// A zero-value &mldsa44.PublicKey{} has a nil internal matrix pointer A,
-	// which would panic inside mldsa44.Verify if not caught here.
-	if f := reflect.ValueOf(key.Inner).Elem().FieldByName("A"); f.IsValid() && f.Kind() == reflect.Pointer {
-		return !f.IsNil()
-	}
-	return true
+	// A zero-value &mldsa44.PublicKey{} has a nil internal matrix pointer that
+	// would panic inside mldsa44.Verify; comparing against the zero value
+	// catches it without reflecting on unexported circl fields.
+	return key != nil && key.Inner != nil && *key.Inner != (mldsa44.PublicKey{})
 }
 
 // Verify verifies a message with the public key and [Signature].

@@ -442,6 +442,11 @@ func TestIsValidMlDsa44HardenedPath(t *testing.T) {
 		"m/44'/637'/+1'/0'/0'",
 		"m/44'/637'/0h/0'/0'",
 		"m/44'/637'/abc'/0'/0'",
+		"m/44'/637'/00'/0'/0'",
+		"m/44'/637'/01'/0'/0'",
+		"m/44'/637'/0'/00'/0'",
+		"m/44'/637'/0'/0'/00'",
+		"m/44'/637'/0'/0'/01'",
 	}
 	for _, path := range invalid {
 		if IsValidMlDsa44HardenedPath(path) {
@@ -476,9 +481,12 @@ func TestDeriveMlDsa44PrivateKeySLIP0010Vectors(t *testing.T) {
 			t.Errorf("deriveMlDsa44Raw(%q) = %x, want %s", v.path, got, v.want)
 		}
 	}
-	for _, badRaw := range []string{"", "x", "n/0'", "m/", "m/'", "m/0", "m/0/1'", "m/abc'", "m/2147483648'"} {
-		if _, err := deriveMlDsa44Raw(badRaw, seed); err == nil {
+	for _, badRaw := range []string{"", "x", "n/0'", "m/", "m/'", "m/0", "m/0/1'", "m/abc'", "m/2147483648'", "m/00'", "m/01'"} {
+		_, err := deriveMlDsa44Raw(badRaw, seed)
+		if err == nil {
 			t.Errorf("deriveMlDsa44Raw(%q): expected error", badRaw)
+		} else if strings.Contains(err.Error(), "SLH-DSA") {
+			t.Errorf("deriveMlDsa44Raw(%q): error should not mention SLH-DSA: %v", badRaw, err)
 		}
 	}
 }
@@ -503,6 +511,10 @@ func TestDeriveMlDsa44PrivateKeyErrors(t *testing.T) {
 		"m/44'/637'/0'/0'/0'/1'",
 		"not-a-path",
 		"m/44'/637'/2147483648'/0'/0'",
+		"m/44'/637'/00'/0'/0'",
+		"m/44'/637'/01'/0'/0'",
+		"m/44'/637'/0'/00'/0'",
+		"m/44'/637'/0'/0'/00'",
 	} {
 		if _, err := DeriveMlDsa44PrivateKey(path, seed); err == nil {
 			t.Errorf("expected error for path %q", path)

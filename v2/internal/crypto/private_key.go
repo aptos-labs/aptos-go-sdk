@@ -86,7 +86,11 @@ func ParsePrivateKey(value any, keyType PrivateKeyVariant, strict ...bool) ([]by
 			}
 			return bytes, nil
 		} else if strings.HasPrefix(v, prefix) {
-			return util.ParseHex(strings.TrimPrefix(v, prefix))
+			rest := strings.TrimPrefix(v, prefix)
+			if keyType == PrivateKeyVariantMlDsa44 && strictness != nil && *strictness && !strings.HasPrefix(rest, "0x") {
+				return nil, errors.New("private key must be AIP-80 compliant with 0x prefix when strict mode is enabled")
+			}
+			return util.ParseHex(rest)
 		}
 		return nil, errors.New("private key must be AIP-80 compliant when strict mode is enabled")
 	case []byte:

@@ -970,6 +970,17 @@ func TestMlDsa44AccountAndAIP80RoundTrip(t *testing.T) {
 		t.Error("expected error for 16-byte ML-DSA-44 private key")
 	}
 
+	// Strict AIP-80 requires literal lowercase "0x" immediately after "ml-dsa-44-priv-".
+	for _, badAIP80 := range []string{
+		"ml-dsa-44-priv-000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+		"ml-dsa-44-priv-0X000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+		"ml-dsa-44-priv- 0x000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+	} {
+		if _, err := FromAIP80(badAIP80); err == nil {
+			t.Errorf("FromAIP80(%q) expected error for non-canonical ML-DSA-44 AIP-80", badAIP80)
+		}
+	}
+
 	// Random account round-trip and sign/verify.
 	randomAcc, err := NewMlDsa44()
 	if err != nil {

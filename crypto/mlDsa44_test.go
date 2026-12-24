@@ -119,6 +119,14 @@ func TestMlDsa44KeySerializationAndAIP80(t *testing.T) {
 	assert.Equal(t, key.Bytes(), parsed)
 	_, err = ParsePrivateKey(testMlDsa44SeedHex, PrivateKeyVariantMlDsa44, true)
 	require.Error(t, err)
+	// Strict ML-DSA-44 AIP-80 requires literal lowercase "0x" immediately after "ml-dsa-44-priv-".
+	rawNoPrefix := testMlDsa44SeedHex[2:]
+	_, err = ParsePrivateKey("ml-dsa-44-priv-"+rawNoPrefix, PrivateKeyVariantMlDsa44, true)
+	require.Error(t, err)
+	_, err = ParsePrivateKey("ml-dsa-44-priv-0X"+rawNoPrefix, PrivateKeyVariantMlDsa44, true)
+	require.Error(t, err)
+	_, err = ParsePrivateKey("ml-dsa-44-priv- 0x"+rawNoPrefix, PrivateKeyVariantMlDsa44, true)
+	require.Error(t, err)
 	formatted, err := FormatPrivateKey(aip80, PrivateKeyVariantMlDsa44)
 	require.NoError(t, err)
 	assert.Equal(t, aip80, formatted)
@@ -366,6 +374,13 @@ func TestMlDsa44UninitializedAndZeroValueSafety(t *testing.T) {
 			require.Error(t, err)
 		})
 	}
+
+	// An all-zero 1,312-byte key parsed via FromBytes is initialized (non-zero internal state)
+	// and must not panic or falsely appear uninitialized.
+	allZeroBytesPk := &MlDsa44PublicKey{}
+	require.NoError(t, allZeroBytesPk.FromBytes(make([]byte, MlDsa44PublicKeyLength)))
+	assert.Len(t, allZeroBytesPk.Bytes(), MlDsa44PublicKeyLength)
+	assert.False(t, allZeroBytesPk.Verify(msg, &MlDsa44Signature{}))
 
 	// Nil signature.
 	assert.Nil(t, (*MlDsa44Signature)(nil).Bytes())

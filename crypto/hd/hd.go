@@ -47,8 +47,9 @@ const (
 )
 
 var (
-	aptosHardenedPathRegex       = regexp.MustCompile(`^m/44'/637'/[0-9]+'/[0-9]+'/[0-9]+'?$`)
-	slhDsaAptosHardenedPathRegex = regexp.MustCompile(`^m/44'/637'/[0-9]+'/[0-9]+'/[0-9]+'$`)
+	aptosHardenedPathRegex        = regexp.MustCompile(`^m/44'/637'/[0-9]+'/[0-9]+'/[0-9]+'?$`)
+	slhDsaAptosHardenedPathRegex  = regexp.MustCompile(`^m/44'/637'/[0-9]+'/[0-9]+'/[0-9]+'$`)
+	mlDsa44AptosHardenedPathRegex = regexp.MustCompile(`^m/44'/637'/(0|[1-9][0-9]*)'/(0|[1-9][0-9]*)'/(0|[1-9][0-9]*)'$`)
 )
 
 // NormalizeMnemonic trims whitespace, lowercases each word, and joins with single spaces.
@@ -160,32 +161,57 @@ func IsValidSlhDsaHardenedPath(path string) bool {
 
 // IsValidMlDsa44HardenedPath reports whether path matches the strict Aptos
 // BIP-44 hardened path format m/44'/637'/{account}'/{change}'/{address}' with
-// every segment hardened and within [0, HardenedOffset). ML-DSA has no key
-// homomorphism, so only hardened derivation is supported.
+// every segment hardened, free of leading zeros (0 or [1-9][0-9]*), and within
+// [0, HardenedOffset). ML-DSA has no key homomorphism, so only hardened
+// derivation is supported.
 func IsValidMlDsa44HardenedPath(path string) bool {
-	return IsValidSlhDsaHardenedPath(path)
+	if !mlDsa44AptosHardenedPathRegex.MatchString(path) {
+		return false
+	}
+	for _, part := range strings.Split(path, "/")[1:] {
+		if _, err := parseStrictSegment(strings.TrimSuffix(part, "'")); err != nil {
+			return false
+		}
+	}
+	return true
 }
 
-func parseRawHardenedPath(path string) ([]uint32, error) {
+func parseRawHardenedPath(path string, rejectLeadingZeros bool) ([]uint32, error) {
 	if path == "m" {
 		return nil, nil
 	}
 	if !strings.HasPrefix(path, "m/") {
-		return nil, fmt.Errorf("invalid SLH-DSA hardened derivation path: %q", path)
+		return nil, fmt.Errorf("invalid hardened derivation path: %q", path)
 	}
 	parts := strings.Split(path, "/")[1:]
 	segments := make([]uint32, len(parts))
 	for i, part := range parts {
 		if len(part) < 2 || !strings.HasSuffix(part, "'") {
-			return nil, fmt.Errorf("invalid SLH-DSA hardened derivation path: %q", path)
+			return nil, fmt.Errorf("invalid hardened derivation path: %q", path)
 		}
-		seg, err := parseSegment(strings.TrimSuffix(part, "'"))
+		cleaned := strings.TrimSuffix(part, "'")
+		var (
+			seg uint32
+			err error
+		)
+		if rejectLeadingZeros {
+			seg, err = parseStrictSegment(cleaned)
+		} else {
+			seg, err = parseSegment(cleaned)
+		}
 		if err != nil {
-			return nil, fmt.Errorf("invalid SLH-DSA hardened derivation path: %q: %w", path, err)
+			return nil, fmt.Errorf("invalid hardened derivation path: %q: %w", path, err)
 		}
 		segments[i] = seg
 	}
 	return segments, nil
+}
+
+func parseStrictSegment(cleaned string) (uint32, error) {
+	if len(cleaned) > 1 && cleaned[0] == '0' {
+		return 0, fmt.Errorf("leading zero in path segment %q", cleaned)
+	}
+	return parseSegment(cleaned)
 }
 
 func parseSegment(cleaned string) (uint32, error) {
@@ -210,7 +236,7 @@ func parseSegment(cleaned string) (uint32, error) {
 // Exported callers should use [DeriveSlhDsaSha2128sPrivateKey], which enforces
 // the Aptos m/44'/637'/a'/c'/i' path format.
 func deriveSlhDsaSha2128sRaw(path string, seed []byte) ([]byte, error) {
-	segments, err := parseRawHardenedPath(path)
+	segments, err := parseRawHardenedPath(path, false)
 	if err != nil {
 		return nil, err
 	}
@@ -242,7 +268,7 @@ func DeriveSlhDsaSha2128sPrivateKey(path string, seed []byte) ([]byte, error) {
 // bytes directly, discarding the chain code). Exported callers should use
 // [DeriveMlDsa44PrivateKey], which enforces the Aptos m/44'/637'/a'/c'/i' format.
 func deriveMlDsa44Raw(path string, seed []byte) ([]byte, error) {
-	segments, err := parseRawHardenedPath(path)
+	segments, err := parseRawHardenedPath(path, true)
 	if err != nil {
 		return nil, err
 	}
