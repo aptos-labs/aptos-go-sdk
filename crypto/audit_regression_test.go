@@ -23,6 +23,8 @@ func TestPrivateKeysRefuseJSONAndGob(t *testing.T) {
 	require.NoError(t, err)
 	slhKey, err := NewSlhDsaSha2128sPrivateKeyFromSeeds(bytes.Repeat([]byte{0x42}, SlhDsaSha2128sPrivateKeyLength))
 	require.NoError(t, err)
+	mlDsaKey, err := NewMlDsa44PrivateKeyFromSeed(bytes.Repeat([]byte{0x24}, MlDsa44PrivateKeyLength))
+	require.NoError(t, err)
 
 	keys := map[string]interface {
 		CryptoMaterial
@@ -31,6 +33,7 @@ func TestPrivateKeysRefuseJSONAndGob(t *testing.T) {
 		"ed25519":   edKey,
 		"secp256k1": secpKey,
 		"slh-dsa":   slhKey,
+		"ml-dsa-44": mlDsaKey,
 	}
 	for name, key := range keys {
 		t.Run(name, func(t *testing.T) {
@@ -255,6 +258,32 @@ func TestMultiKeySignerThresholdKeysAndSizeLimit(t *testing.T) {
 	delete(held, 8)
 	_, err = NewMultiKeySigner(nine, held)
 	require.NoError(t, err)
+
+	// ML-DSA-44 (2,420B sig) is preferred over SLH-DSA (7,856B sig), and Ed25519 (64B) over ML-DSA-44.
+	mlDsaKey, err := NewMlDsa44PrivateKeyFromSeed(bytes.Repeat([]byte{0x09}, MlDsa44PrivateKeyLength))
+	require.NoError(t, err)
+	mlDsaAny := mlDsaKey.PublicKey().ToAnyPublicKey()
+	mixed := &MultiKey{PubKeys: []*AnyPublicKey{slhAny, mlDsaAny, edAny1}, SignaturesRequired: 2}
+	mixedSigner, err := NewMultiKeySigner(mixed, map[uint8]MessageSigner{0: slhKey, 1: mlDsaKey, 2: edKey1})
+	require.NoError(t, err)
+	assert.Equal(t, []uint8{1, 2}, mixedSigner.indices)
+
+	// 18 required ML-DSA-44 key+sig pairs (18 * 3,738 bytes > 64 KiB) must be rejected.
+	eighteen := &MultiKey{SignaturesRequired: 18}
+	heldMl := map[uint8]MessageSigner{}
+	for i := range uint8(18) {
+		eighteen.PubKeys = append(eighteen.PubKeys, mlDsaAny)
+		heldMl[i] = mlDsaKey
+	}
+	_, err = NewMultiKeySigner(eighteen, heldMl)
+	require.ErrorIs(t, err, ErrTransactionTooLarge)
+
+	// 17 required ML-DSA-44 key+sig pairs (17 * 3,738 = 63,546 bytes <= 64 KiB) fit.
+	eighteen.PubKeys = eighteen.PubKeys[:17]
+	eighteen.SignaturesRequired = 17
+	delete(heldMl, 17)
+	_, err = NewMultiKeySigner(eighteen, heldMl)
+	require.NoError(t, err)
 }
 
 // Zero-value / partially built authenticators and keys return a serialization error
@@ -329,4 +358,43 @@ func TestSlhDsaPrivateKeyClearSignNoRace(t *testing.T) {
 	_, err = key.SignMessage([]byte("after clear"))
 	require.Error(t, err)
 	assert.Nil(t, key.Bytes())
+}
+
+// Clear racing SignMessage and Verify on an ML-DSA-44 key must not be a data race (run with -race).
+func TestMlDsa44PrivateKeyClearSignNoRace(t *testing.T) {
+	t.Parallel()
+
+	key, err := NewMlDsa44PrivateKeyFromSeed(bytes.Repeat([]byte{0x11}, MlDsa44PrivateKeyLength))
+	require.NoError(t, err)
+	pub := key.PublicKey()
+	sig, err := key.SignMessage([]byte("before clear"))
+	require.NoError(t, err)
+
+	var wg sync.WaitGroup
+	wg.Add(4)
+	go func() {
+		defer wg.Done()
+		_, _ = key.SignMessage([]byte("race"))
+	}()
+	go func() {
+		defer wg.Done()
+		_ = key.Bytes()
+		_ = key.PublicKey()
+		_, _ = key.ToAIP80()
+	}()
+	go func() {
+		defer wg.Done()
+		assert.True(t, pub.Verify([]byte("before clear"), sig))
+	}()
+	go func() {
+		defer wg.Done()
+		key.Clear()
+	}()
+	wg.Wait()
+
+	// After Clear the key is uninitialized, while the previously obtained public key still verifies.
+	_, err = key.SignMessage([]byte("after clear"))
+	require.Error(t, err)
+	assert.Nil(t, key.Bytes())
+	assert.True(t, pub.Verify([]byte("before clear"), sig))
 }

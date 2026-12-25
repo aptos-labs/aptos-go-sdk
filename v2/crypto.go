@@ -111,10 +111,26 @@ type (
 	SlhDsaSha2128sAuthenticator = crypto.SlhDsaAuthenticator
 )
 
+// Re-export ML-DSA-44 (post-quantum, FIPS 204) types.
+type (
+	// MlDsa44PrivateKey is an ML-DSA-44 private key (32-byte FIPS 204 seed ξ).
+	// Must be wrapped with SingleSigner for transaction signing.
+	MlDsa44PrivateKey = crypto.MlDsa44PrivateKey
+
+	// MlDsa44PublicKey is an ML-DSA-44 public key (1,312 bytes).
+	MlDsa44PublicKey = crypto.MlDsa44PublicKey
+
+	// MlDsa44Signature is an ML-DSA-44 signature (2,420 bytes).
+	MlDsa44Signature = crypto.MlDsa44Signature
+
+	// MlDsa44Authenticator combines an ML-DSA-44 public key and signature.
+	MlDsa44Authenticator = crypto.MlDsa44Authenticator
+)
+
 // Re-export SingleKey types for unified key handling.
 type (
 	// SingleSigner wraps a MessageSigner for transaction signing.
-	// Use this to wrap Secp256k1, SLH-DSA-SHA2-128s, or any other MessageSigner.
+	// Use this to wrap Secp256k1, ML-DSA-44, SLH-DSA-SHA2-128s, or any other MessageSigner.
 	SingleSigner = crypto.SingleSigner
 
 	// AnyPublicKey wraps different public key types for SingleKey scheme.
@@ -193,6 +209,7 @@ const (
 	AnyPublicKeyVariantKeyless          = crypto.AnyPublicKeyVariantKeyless
 	AnyPublicKeyVariantFederatedKeyless = crypto.AnyPublicKeyVariantFederatedKeyless
 	AnyPublicKeyVariantSlhDsaSha2_128s  = crypto.AnyPublicKeyVariantSlhDsaSha2_128s
+	AnyPublicKeyVariantMlDsa44          = crypto.AnyPublicKeyVariantMlDsa44
 )
 
 // AnySignature variant constants.
@@ -202,6 +219,7 @@ const (
 	AnySignatureVariantWebAuthn        = crypto.AnySignatureVariantWebAuthn
 	AnySignatureVariantKeyless         = crypto.AnySignatureVariantKeyless
 	AnySignatureVariantSlhDsaSha2_128s = crypto.AnySignatureVariantSlhDsaSha2_128s
+	AnySignatureVariantMlDsa44         = crypto.AnySignatureVariantMlDsa44
 )
 
 // AIP-80 private key variant constants.
@@ -210,6 +228,7 @@ const (
 	PrivateKeyVariantSecp256k1 = crypto.PrivateKeyVariantSecp256k1
 	PrivateKeyVariantSecp256r1 = crypto.PrivateKeyVariantSecp256r1
 	PrivateKeyVariantSlhDsa    = crypto.PrivateKeyVariantSlhDsa
+	PrivateKeyVariantMlDsa44   = crypto.PrivateKeyVariantMlDsa44
 )
 
 // SLH-DSA-SHA2-128s size constants.
@@ -218,6 +237,15 @@ const (
 	SlhDsaPrivateKeySize = crypto.SlhDsaPrivateKeySize
 	SlhDsaSecretKeySize  = crypto.SlhDsaSecretKeySize
 	SlhDsaSignatureSize  = crypto.SlhDsaSignatureSize
+)
+
+// ML-DSA-44 (FIPS 204) size and AIP-80 prefix constants.
+const (
+	MlDsa44PublicKeySize        = crypto.MlDsa44PublicKeySize
+	MlDsa44PrivateKeySize       = crypto.MlDsa44PrivateKeySize
+	MlDsa44SignatureSize        = crypto.MlDsa44SignatureSize
+	MlDsa44PublicKeyAIP80Prefix = crypto.MlDsa44PublicKeyAIP80Prefix
+	MlDsa44SignatureAIP80Prefix = crypto.MlDsa44SignatureAIP80Prefix
 )
 
 // Key generation functions.
@@ -236,6 +264,15 @@ var GenerateSlhDsaSha2128sPrivateKey = crypto.GenerateSlhDsaPrivateKey
 
 // NewSlhDsaSingleSigner wraps an SLH-DSA-SHA2-128s private key in a SingleSigner.
 var NewSlhDsaSingleSigner = crypto.NewSlhDsaSingleSigner
+
+// GenerateMlDsa44PrivateKey generates a new random ML-DSA-44 private key.
+var GenerateMlDsa44PrivateKey = crypto.GenerateMlDsa44PrivateKey
+
+// NewMlDsa44PrivateKeyFromSeed creates an ML-DSA-44 private key from its 32-byte FIPS 204 seed ξ.
+var NewMlDsa44PrivateKeyFromSeed = crypto.NewMlDsa44PrivateKeyFromSeed
+
+// NewMlDsa44SingleSigner wraps an ML-DSA-44 private key in a SingleSigner.
+var NewMlDsa44SingleSigner = crypto.NewMlDsa44SingleSigner
 
 // DeriveAuthenticationKey derives the AuthenticationKey for a PublicKey, returning
 // an error for nil or uninitialized keys instead of a meaningless key.
@@ -257,6 +294,10 @@ var SlhDsaPrivateKeyFromDerivationPath = crypto.SlhDsaPrivateKeyFromDerivationPa
 
 // SlhDsaSha2128sPrivateKeyFromDerivationPath is an alias for SlhDsaPrivateKeyFromDerivationPath.
 var SlhDsaSha2128sPrivateKeyFromDerivationPath = crypto.SlhDsaPrivateKeyFromDerivationPath
+
+// MlDsa44PrivateKeyFromDerivationPath derives an ML-DSA-44 private key from a
+// BIP-39 mnemonic and a strict Aptos BIP-44 hardened path (m/44'/637'/a'/c'/i').
+var MlDsa44PrivateKeyFromDerivationPath = crypto.MlDsa44PrivateKeyFromDerivationPath
 
 // ErrPrivateKeyNotSerializable is returned by MarshalJSON and GobEncode on every private
 // key type: private keys refuse encoding/json and encoding/gob so they are never

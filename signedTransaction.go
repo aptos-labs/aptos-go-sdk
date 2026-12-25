@@ -29,7 +29,8 @@ type TransactionSigner interface {
 const MaxTransactionSizeBytes = crypto.MaxTransactionSizeBytes
 
 // ErrTransactionTooLarge is returned when a [SignedTransaction] would exceed
-// [MaxTransactionSizeBytes] (e.g. a MultiKey authenticator with many SLH-DSA signatures).
+// [MaxTransactionSizeBytes] (e.g. a MultiKey authenticator with many post-quantum
+// SLH-DSA or ML-DSA-44 signatures).
 var ErrTransactionTooLarge = crypto.ErrTransactionTooLarge
 
 // checkSignedTransactionSize returns [ErrTransactionTooLarge] if size bytes exceeds

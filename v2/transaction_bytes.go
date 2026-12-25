@@ -81,8 +81,9 @@ func (txn *SignedTransaction) Bytes() ([]byte, error) {
 const MaxTransactionSizeBytes = crypto.MaxTransactionSizeBytes
 
 // ErrTransactionTooLarge is returned when a [SignedTransaction] would exceed
-// [MaxTransactionSizeBytes] (e.g. a MultiKey authenticator with many SLH-DSA
-// signatures), or when a [MultiKeySigner]'s authenticator alone would.
+// [MaxTransactionSizeBytes] (e.g. a MultiKey authenticator with many post-quantum
+// SLH-DSA or ML-DSA-44 signatures), or when a [MultiKeySigner]'s authenticator
+// alone would.
 var ErrTransactionTooLarge = crypto.ErrTransactionTooLarge
 
 // checkSignedTransactionSize returns [ErrTransactionTooLarge] if size bytes

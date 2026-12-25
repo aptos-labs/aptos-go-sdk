@@ -84,6 +84,11 @@ func authKeyPreimage(publicKey PublicKey) ([]byte, DeriveScheme, error) {
 			return nil, 0, errors.New("cannot derive authentication key: SLH-DSA public key is not initialized")
 		}
 		return authKeyPreimage(pk.ToAnyPublicKey())
+	case *MlDsa44PublicKey:
+		if !pk.isInitialized() {
+			return nil, 0, errors.New("cannot derive authentication key: ML-DSA-44 public key is not initialized")
+		}
+		return authKeyPreimage(pk.ToAnyPublicKey())
 	case *AnyPublicKey:
 		if pk.PubKey == nil || len(pk.PubKey.Bytes()) == 0 {
 			return nil, 0, errors.New("cannot derive authentication key: AnyPublicKey inner public key is not initialized")

@@ -181,6 +181,19 @@ func NewSlhDsaSha2128s(rand ...io.Reader) (*Account, error) {
 	return FromSigner(signer)
 }
 
+// NewMlDsa44 creates a new account with a randomly generated ML-DSA-44
+// (post-quantum, FIPS 204) key using the SingleKeyScheme.
+//
+// An optional io.Reader can be provided for deterministic key generation.
+func NewMlDsa44(rand ...io.Reader) (*Account, error) {
+	key, err := crypto.GenerateMlDsa44PrivateKey(rand...)
+	if err != nil {
+		return nil, fmt.Errorf("failed to generate ML-DSA-44 key: %w", err)
+	}
+	signer := crypto.NewSingleSigner(key)
+	return FromSigner(signer)
+}
+
 // FromSigner creates an account from any Signer implementation.
 // The account address is derived from the signer's authentication key.
 //
@@ -277,6 +290,17 @@ func FromSlhDsaSha2128sPrivateKey(privateKeyBytes []byte) (*Account, error) {
 	return FromSigner(signer)
 }
 
+// FromMlDsa44PrivateKey creates an account from ML-DSA-44 private key bytes.
+// The bytes must be the 32-byte FIPS 204 key generation seed ξ.
+func FromMlDsa44PrivateKey(privateKeyBytes []byte) (*Account, error) {
+	key := &crypto.MlDsa44PrivateKey{}
+	if err := key.FromBytes(privateKeyBytes); err != nil {
+		return nil, fmt.Errorf("invalid ML-DSA-44 private key: %w", err)
+	}
+	signer := crypto.NewSingleSigner(key)
+	return FromSigner(signer)
+}
+
 // FromPrivateKeyHex creates an account from a hex-encoded private key.
 // The key type is automatically detected based on length or AIP-80 prefix.
 func FromPrivateKeyHex(hexKey string) (*Account, error) {
@@ -297,6 +321,13 @@ func FromPrivateKeyHex(hexKey string) (*Account, error) {
 	slhDsaKey := &crypto.SlhDsaPrivateKey{}
 	if err := slhDsaKey.FromHex(hexKey); err == nil {
 		signer := crypto.NewSingleSigner(slhDsaKey)
+		return FromSigner(signer)
+	}
+
+	// Try ML-DSA-44 (AIP-80 "ml-dsa-44-priv-..." 32-byte seed)
+	mlDsa44Key := &crypto.MlDsa44PrivateKey{}
+	if err := mlDsa44Key.FromHex(hexKey); err == nil {
+		signer := crypto.NewSingleSigner(mlDsa44Key)
 		return FromSigner(signer)
 	}
 
@@ -361,8 +392,36 @@ func FromSlhDsaSha2128sDerivationPath(mnemonic, path string, cfg ...*DerivationC
 	return FromSigner(crypto.NewSingleSigner(key))
 }
 
+// FromMlDsa44Mnemonic creates an ML-DSA-44 (post-quantum, FIPS 204) SingleKey
+// account from a BIP-39 mnemonic using the default Aptos derivation path
+// (m/44'/637'/0'/0'/0').
+func FromMlDsa44Mnemonic(mnemonic string, cfg ...*DerivationConfig) (*Account, error) {
+	return FromMlDsa44DerivationPath(mnemonic, DefaultDerivationPath, cfg...)
+}
+
+// FromMlDsa44DerivationPath creates an ML-DSA-44 (post-quantum, FIPS 204)
+// SingleKey account from a BIP-39 mnemonic and a strict Aptos BIP-44 hardened
+// path (m/44'/637'/a'/c'/i'). ML-DSA-44 accounts always use the SingleKey
+// authentication scheme; only DerivationConfig.Passphrase applies.
+func FromMlDsa44DerivationPath(mnemonic, path string, cfg ...*DerivationConfig) (*Account, error) {
+	if len(cfg) > 1 {
+		return nil, errors.New("only one DerivationConfig may be provided")
+	}
+
+	var config DerivationConfig
+	if len(cfg) > 0 && cfg[0] != nil {
+		config = *cfg[0]
+	}
+
+	key, err := crypto.MlDsa44PrivateKeyFromDerivationPath(mnemonic, path, config.Passphrase)
+	if err != nil {
+		return nil, fmt.Errorf("failed to derive ML-DSA-44 account from mnemonic: %w", err)
+	}
+	return FromSigner(crypto.NewSingleSigner(key))
+}
+
 // FromAIP80 creates an account from an AIP-80 formatted private key string.
-// AIP-80 format: "ed25519-priv-...", "secp256k1-priv-...", or "slh-dsa-sha2-128s-priv-..."
+// AIP-80 format: "ed25519-priv-...", "secp256k1-priv-...", "slh-dsa-sha2-128s-priv-...", or "ml-dsa-44-priv-..."
 func FromAIP80(aip80Key string) (*Account, error) {
 	// Detect key type from prefix
 	var keyType crypto.PrivateKeyVariant
@@ -373,11 +432,14 @@ func FromAIP80(aip80Key string) (*Account, error) {
 		keyType = crypto.PrivateKeyVariantSecp256k1
 	case len(aip80Key) > 23 && aip80Key[:23] == "slh-dsa-sha2-128s-priv-":
 		keyType = crypto.PrivateKeyVariantSlhDsa
+	case len(aip80Key) > 15 && aip80Key[:15] == "ml-dsa-44-priv-":
+		keyType = crypto.PrivateKeyVariantMlDsa44
 	default:
 		return nil, errors.New("invalid AIP-80 key: unrecognized prefix")
 	}
 
 	keyBytes, err := crypto.ParsePrivateKey(aip80Key, keyType, true)
+	defer clear(keyBytes)
 	if err != nil {
 		return nil, fmt.Errorf("invalid AIP-80 key: %w", err)
 	}
@@ -404,6 +466,14 @@ func FromAIP80(aip80Key string) (*Account, error) {
 			return nil, fmt.Errorf("invalid SLH-DSA-SHA2-128s key bytes: %w", err)
 		}
 		signer := crypto.NewSingleSigner(slhDsaKey)
+		return FromSigner(signer)
+
+	case crypto.PrivateKeyVariantMlDsa44:
+		mlDsa44Key := &crypto.MlDsa44PrivateKey{}
+		if err := mlDsa44Key.FromBytes(keyBytes); err != nil {
+			return nil, fmt.Errorf("invalid ML-DSA-44 key bytes: %w", err)
+		}
+		signer := crypto.NewSingleSigner(mlDsa44Key)
 		return FromSigner(signer)
 
 	default:

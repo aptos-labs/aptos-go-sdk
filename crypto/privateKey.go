@@ -17,6 +17,7 @@ const (
 	PrivateKeyVariantSecp256k1      PrivateKeyVariant = "secp256k1"
 	PrivateKeyVariantSlhDsaSha2128s PrivateKeyVariant = "slh-dsa-sha2-128s"
 	PrivateKeyVariantSecp256r1      PrivateKeyVariant = "secp256r1"
+	PrivateKeyVariantMlDsa44        PrivateKeyVariant = "ml-dsa-44"
 )
 
 // AIP80Prefixes contains the AIP-80 compliant prefixes for each private key type
@@ -25,6 +26,7 @@ var AIP80Prefixes = map[PrivateKeyVariant]string{
 	PrivateKeyVariantSecp256k1:      "secp256k1-priv-",
 	PrivateKeyVariantSlhDsaSha2128s: "slh-dsa-sha2-128s-priv-",
 	PrivateKeyVariantSecp256r1:      "secp256r1-priv-",
+	PrivateKeyVariantMlDsa44:        "ml-dsa-44-priv-",
 }
 
 // FormatPrivateKey formats a hex input to an AIP-80 compliant string
@@ -86,7 +88,11 @@ func ParsePrivateKey(value any, keyType PrivateKeyVariant, strict ...bool) ([]by
 			return bytes, nil
 		} else if strings.HasPrefix(v, aip80Prefix) {
 			// Parse for AIP-80 compliant String input
-			return util.ParseHex(strings.TrimPrefix(v, aip80Prefix))
+			rest := strings.TrimPrefix(v, aip80Prefix)
+			if keyType == PrivateKeyVariantMlDsa44 && strictness != nil && *strictness && !strings.HasPrefix(rest, "0x") {
+				return nil, errors.New("invalid hex string input while parsing private key. Must be AIP-80 compliant string with 0x prefix")
+			}
+			return util.ParseHex(rest)
 		}
 		return nil, errors.New("invalid hex string input while parsing private key. Must be AIP-80 compliant string")
 	case []byte:

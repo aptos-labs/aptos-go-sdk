@@ -131,3 +131,48 @@ func TestMultiKeySignerUninitialized(t *testing.T) {
 		})
 	}
 }
+
+func TestMultiKeySignerMlDsa44PreferenceAndClear(t *testing.T) {
+	t.Parallel()
+
+	slhKey, err := GenerateSlhDsaPrivateKey()
+	require.NoError(t, err)
+	mlKey, err := GenerateMlDsa44PrivateKey()
+	require.NoError(t, err)
+	edKey, err := GenerateEd25519PrivateKey()
+	require.NoError(t, err)
+
+	slhAny, err := ToAnyPublicKey(slhKey.VerifyingKey())
+	require.NoError(t, err)
+	mlAny, err := ToAnyPublicKey(mlKey.VerifyingKey())
+	require.NoError(t, err)
+	edAny, err := ToAnyPublicKey(edKey.PubKey())
+	require.NoError(t, err)
+
+	// 1-of-3 with [SLH-DSA (7856B), ML-DSA-44 (2420B), Ed25519 (64B)] must pick Ed25519 (index 2).
+	mk3 := &MultiKey{PubKeys: []*AnyPublicKey{slhAny, mlAny, edAny}, SignaturesRequired: 1}
+	signer3, err := NewMultiKeySigner(mk3, map[uint8]MessageSigner{0: slhKey, 1: mlKey, 2: edKey})
+	require.NoError(t, err)
+	auth, err := signer3.Sign([]byte("msg"))
+	require.NoError(t, err)
+	assert.True(t, auth.Verify([]byte("msg")))
+	sig, ok := auth.Signature().(*MultiKeySignature)
+	require.True(t, ok)
+	assert.Equal(t, []uint8{2}, sig.Bitmap.Indices())
+
+	// 1-of-2 with [SLH-DSA (7856B), ML-DSA-44 (2420B)] must pick ML-DSA-44 (index 1).
+	mk2 := &MultiKey{PubKeys: []*AnyPublicKey{slhAny, mlAny}, SignaturesRequired: 1}
+	signer2, err := NewMultiKeySigner(mk2, map[uint8]MessageSigner{0: slhKey, 1: mlKey})
+	require.NoError(t, err)
+	auth2, err := signer2.Sign([]byte("msg"))
+	require.NoError(t, err)
+	assert.True(t, auth2.Verify([]byte("msg")))
+	sig2, ok := auth2.Signature().(*MultiKeySignature)
+	require.True(t, ok)
+	assert.Equal(t, []uint8{1}, sig2.Bitmap.Indices())
+
+	// Clearing the ML-DSA-44 key fails signing cleanly.
+	mlKey.Clear()
+	_, err = signer2.SignMessage([]byte("msg"))
+	require.ErrorContains(t, err, "key 1 failed to sign")
+}

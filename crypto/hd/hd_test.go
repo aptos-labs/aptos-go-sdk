@@ -402,3 +402,123 @@ func TestParseSegment(t *testing.T) {
 		}
 	}
 }
+
+func TestIsValidMlDsa44HardenedPath(t *testing.T) {
+	t.Parallel()
+	valid := []string{
+		DefaultDerivationPath,
+		"m/44'/637'/1'/0'/0'",
+		"m/44'/637'/0'/1'/2'",
+		"m/44'/637'/2147483647'/0'/0'",
+	}
+	for _, path := range valid {
+		if !IsValidMlDsa44HardenedPath(path) {
+			t.Errorf("expected valid ML-DSA-44 hardened path %q", path)
+		}
+	}
+	invalid := []string{
+		"",
+		"x",
+		"m",
+		"m/",
+		"m/0'",
+		"m/0",
+		"m/0'/1",
+		"m/0'/1'/2'/2'/1000000000'",
+		"m/44'/60'/0'/0'/0'",
+		"m/44'/638'/0'/0'/0'",
+		"m/44'/637'/0'/0'/0",
+		"m/44'/637'/0'/0/0'",
+		"m/44'/637'/0'/0'",
+		"m/44'/637'/0'/0'/0'/1'",
+		"m/44'/637'/2147483648'/0'/0'",
+		"m/44'/637'/18446744073709551616'/0'/0'",
+		"m/44'/637'/-1'/0'/0'",
+		"m/44'/637'/+1'/0'/0'",
+		"m/44'/637'/0h/0'/0'",
+		"m/44'/637'/abc'/0'/0'",
+		"m/44'/637'/00'/0'/0'",
+		"m/44'/637'/01'/0'/0'",
+		"m/44'/637'/0'/00'/0'",
+		"m/44'/637'/0'/0'/00'",
+		"m/44'/637'/0'/0'/01'",
+	}
+	for _, path := range invalid {
+		if IsValidMlDsa44HardenedPath(path) {
+			t.Errorf("expected invalid ML-DSA-44 hardened path %q", path)
+		}
+	}
+}
+
+func TestDeriveMlDsa44PrivateKeySLIP0010Vectors(t *testing.T) {
+	t.Parallel()
+	seed, err := hex.DecodeString("000102030405060708090a0b0c0d0e0f")
+	if err != nil {
+		t.Fatalf("hex.DecodeString() error = %v", err)
+	}
+	vectors := []struct{ path, want string }{
+		{"m", "ac756033129f91856e7e6c5d02a250082b4bc06ca9c1fc0cbd2a4daf4b355c41"},
+		{"m/0'", "6d00b54eedfac86da354a5573b962bffe5bd03ff5fcf08b1d1fca2f86a515902"},
+		{"m/0'/1'", "d64f0f29c286773b984229e6b03e4485eea1b16ff4aaa9caedeab673028ca934"},
+		{"m/0'/1'/2'", "873dd58e4fd6dbe62cf9ac035d6f721d441c6b83c9402d9aa0d3e3327e631fa3"},
+		{"m/0'/1'/2'/2'", "592f13d4784e1065b2e8e14086e89f0e8ce296656be2f6d0b61ff6bb28bfdcd1"},
+		{"m/0'/1'/2'/2'/1000000000'", "17f5ffd1d7d7bbd29e75401709f1628b2af6f269682350ed76fc3106a646b9e0"},
+	}
+	for _, v := range vectors {
+		got, err := deriveMlDsa44Raw(v.path, seed)
+		if err != nil {
+			t.Fatalf("deriveMlDsa44Raw(%q) error = %v", v.path, err)
+		}
+		if len(got) != MlDsa44PrivateKeyLength {
+			t.Fatalf("deriveMlDsa44Raw(%q) length = %d, want %d", v.path, len(got), MlDsa44PrivateKeyLength)
+		}
+		if hex.EncodeToString(got) != v.want {
+			t.Errorf("deriveMlDsa44Raw(%q) = %x, want %s", v.path, got, v.want)
+		}
+	}
+	for _, badRaw := range []string{"", "x", "n/0'", "m/", "m/'", "m/0", "m/0/1'", "m/abc'", "m/2147483648'", "m/00'", "m/01'"} {
+		_, err := deriveMlDsa44Raw(badRaw, seed)
+		if err == nil {
+			t.Errorf("deriveMlDsa44Raw(%q): expected error", badRaw)
+		} else if strings.Contains(err.Error(), "SLH-DSA") {
+			t.Errorf("deriveMlDsa44Raw(%q): error should not mention SLH-DSA: %v", badRaw, err)
+		}
+	}
+}
+
+func TestDeriveMlDsa44PrivateKeyErrors(t *testing.T) {
+	t.Parallel()
+	seed, err := MnemonicToSeed(testMnemonic, "")
+	if err != nil {
+		t.Fatalf("MnemonicToSeed() error = %v", err)
+	}
+	for _, path := range []string{
+		"",
+		"m",
+		"m/0'",
+		"m/0/1'",
+		"m/0'/1'/2'/2'/1000000000'",
+		"m/44'/60'/0'/0'/0'",
+		"m/44'/638'/0'/0'/0'",
+		"m/44'/637'/0'/0'/0",
+		"m/44'/637'/0'/0/0'",
+		"m/44'/637'/0'/0'",
+		"m/44'/637'/0'/0'/0'/1'",
+		"not-a-path",
+		"m/44'/637'/2147483648'/0'/0'",
+		"m/44'/637'/00'/0'/0'",
+		"m/44'/637'/01'/0'/0'",
+		"m/44'/637'/0'/00'/0'",
+		"m/44'/637'/0'/0'/00'",
+	} {
+		if _, err := DeriveMlDsa44PrivateKey(path, seed); err == nil {
+			t.Errorf("expected error for path %q", path)
+		}
+	}
+	if Slip10MlDsa44Seed != "ML-DSA-44 seed" {
+		t.Errorf("unexpected SLIP-0010 ML-DSA-44 seed string %q", Slip10MlDsa44Seed)
+	}
+	if len(Slip10MlDsa44Seed) != 14 {
+		t.Errorf("unexpected SLIP-0010 ML-DSA-44 seed length %d, want 14", len(Slip10MlDsa44Seed))
+	}
+}

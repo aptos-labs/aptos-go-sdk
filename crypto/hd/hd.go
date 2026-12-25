@@ -1,5 +1,5 @@
 // Package hd implements BIP-39 mnemonic handling and SLIP-0010 key derivation
-// (Ed25519 and SLH-DSA-SHA2-128s) for Aptos hierarchical deterministic wallets.
+// (Ed25519, SLH-DSA-SHA2-128s, and ML-DSA-44) for Aptos hierarchical deterministic wallets.
 package hd
 
 import (
@@ -37,11 +37,19 @@ const (
 	// length: SK seed (16) || PRF seed (16) || PK seed (16). The PK root (the remaining
 	// 16 bytes of the FIPS 205 secret key) is derived from these and not stored.
 	SlhDsaSha2128sPrivateKeyLength = 48
+
+	// Slip10MlDsa44Seed is the ML-DSA-44 SLIP-0010 root HMAC key ("curve" parameter)
+	// per https://alinush.github.io/bip-32#ml-dsa-observation (14 bytes ASCII).
+	Slip10MlDsa44Seed = "ML-DSA-44 seed"
+
+	// MlDsa44PrivateKeyLength is the ML-DSA-44 FIPS 204 key generation seed ξ length (32 bytes).
+	MlDsa44PrivateKeyLength = 32
 )
 
 var (
-	aptosHardenedPathRegex       = regexp.MustCompile(`^m/44'/637'/[0-9]+'/[0-9]+'/[0-9]+'?$`)
-	slhDsaAptosHardenedPathRegex = regexp.MustCompile(`^m/44'/637'/[0-9]+'/[0-9]+'/[0-9]+'$`)
+	aptosHardenedPathRegex        = regexp.MustCompile(`^m/44'/637'/[0-9]+'/[0-9]+'/[0-9]+'?$`)
+	slhDsaAptosHardenedPathRegex  = regexp.MustCompile(`^m/44'/637'/[0-9]+'/[0-9]+'/[0-9]+'$`)
+	mlDsa44AptosHardenedPathRegex = regexp.MustCompile(`^m/44'/637'/(0|[1-9][0-9]*)'/(0|[1-9][0-9]*)'/(0|[1-9][0-9]*)'$`)
 )
 
 // NormalizeMnemonic trims whitespace, lowercases each word, and joins with single spaces.
@@ -127,6 +135,7 @@ func ckdPriv(parent derivedKeys, index uint32) derivedKeys {
 	binary.BigEndian.PutUint32(indexBytes, index)
 
 	data := make([]byte, 1+len(parent.key)+4)
+	defer clear(data)
 	data[0] = 0x00
 	copy(data[1:], parent.key)
 	copy(data[1+len(parent.key):], indexBytes)
@@ -150,26 +159,59 @@ func IsValidSlhDsaHardenedPath(path string) bool {
 	return true
 }
 
-func parseRawHardenedPath(path string) ([]uint32, error) {
+// IsValidMlDsa44HardenedPath reports whether path matches the strict Aptos
+// BIP-44 hardened path format m/44'/637'/{account}'/{change}'/{address}' with
+// every segment hardened, free of leading zeros (0 or [1-9][0-9]*), and within
+// [0, HardenedOffset). ML-DSA has no key homomorphism, so only hardened
+// derivation is supported.
+func IsValidMlDsa44HardenedPath(path string) bool {
+	if !mlDsa44AptosHardenedPathRegex.MatchString(path) {
+		return false
+	}
+	for _, part := range strings.Split(path, "/")[1:] {
+		if _, err := parseStrictSegment(strings.TrimSuffix(part, "'")); err != nil {
+			return false
+		}
+	}
+	return true
+}
+
+func parseRawHardenedPath(path string, rejectLeadingZeros bool) ([]uint32, error) {
 	if path == "m" {
 		return nil, nil
 	}
 	if !strings.HasPrefix(path, "m/") {
-		return nil, fmt.Errorf("invalid SLH-DSA hardened derivation path: %q", path)
+		return nil, fmt.Errorf("invalid hardened derivation path: %q", path)
 	}
 	parts := strings.Split(path, "/")[1:]
 	segments := make([]uint32, len(parts))
 	for i, part := range parts {
 		if len(part) < 2 || !strings.HasSuffix(part, "'") {
-			return nil, fmt.Errorf("invalid SLH-DSA hardened derivation path: %q", path)
+			return nil, fmt.Errorf("invalid hardened derivation path: %q", path)
 		}
-		seg, err := parseSegment(strings.TrimSuffix(part, "'"))
+		cleaned := strings.TrimSuffix(part, "'")
+		var (
+			seg uint32
+			err error
+		)
+		if rejectLeadingZeros {
+			seg, err = parseStrictSegment(cleaned)
+		} else {
+			seg, err = parseSegment(cleaned)
+		}
 		if err != nil {
-			return nil, fmt.Errorf("invalid SLH-DSA hardened derivation path: %q: %w", path, err)
+			return nil, fmt.Errorf("invalid hardened derivation path: %q: %w", path, err)
 		}
 		segments[i] = seg
 	}
 	return segments, nil
+}
+
+func parseStrictSegment(cleaned string) (uint32, error) {
+	if len(cleaned) > 1 && cleaned[0] == '0' {
+		return 0, fmt.Errorf("leading zero in path segment %q", cleaned)
+	}
+	return parseSegment(cleaned)
 }
 
 func parseSegment(cleaned string) (uint32, error) {
@@ -194,7 +236,7 @@ func parseSegment(cleaned string) (uint32, error) {
 // Exported callers should use [DeriveSlhDsaSha2128sPrivateKey], which enforces
 // the Aptos m/44'/637'/a'/c'/i' path format.
 func deriveSlhDsaSha2128sRaw(path string, seed []byte) ([]byte, error) {
-	segments, err := parseRawHardenedPath(path)
+	segments, err := parseRawHardenedPath(path, false)
 	if err != nil {
 		return nil, err
 	}
@@ -219,6 +261,41 @@ func DeriveSlhDsaSha2128sPrivateKey(path string, seed []byte) ([]byte, error) {
 		return nil, fmt.Errorf("invalid Aptos SLH-DSA hardened derivation path: %q", path)
 	}
 	return deriveSlhDsaSha2128sRaw(path, seed)
+}
+
+// deriveMlDsa44Raw performs SLIP-0010 derivation with the custom "ML-DSA-44 seed"
+// HMAC key for any fully hardened path (including "m"), outputting ξ = k_d (32
+// bytes directly, discarding the chain code). Exported callers should use
+// [DeriveMlDsa44PrivateKey], which enforces the Aptos m/44'/637'/a'/c'/i' format.
+func deriveMlDsa44Raw(path string, seed []byte) ([]byte, error) {
+	segments, err := parseRawHardenedPath(path, true)
+	if err != nil {
+		return nil, err
+	}
+	current := deriveKey([]byte(Slip10MlDsa44Seed), seed)
+	for _, segment := range segments {
+		next := ckdPriv(current, segment+HardenedOffset)
+		clear(current.key)
+		clear(current.chainCode)
+		current = next
+	}
+	defer func() {
+		clear(current.key)
+		clear(current.chainCode)
+	}()
+	out := make([]byte, MlDsa44PrivateKeyLength)
+	copy(out, current.key)
+	return out, nil
+}
+
+// DeriveMlDsa44PrivateKey derives the 32-byte ML-DSA-44 FIPS 204 seed ξ from a
+// BIP-39 seed and a strict Aptos BIP-44 hardened path (m/44'/637'/a'/c'/i'):
+// SLIP-0010 with the custom "ML-DSA-44 seed" HMAC key, outputting ξ = k_d.
+func DeriveMlDsa44PrivateKey(path string, seed []byte) ([]byte, error) {
+	if !IsValidMlDsa44HardenedPath(path) {
+		return nil, fmt.Errorf("invalid Aptos ML-DSA-44 hardened derivation path: %q", path)
+	}
+	return deriveMlDsa44Raw(path, seed)
 }
 
 // DeriveEd25519PrivateKey derives a 32-byte Ed25519 seed from a BIP-39 seed and hardened path.

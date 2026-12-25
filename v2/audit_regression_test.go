@@ -74,3 +74,45 @@ func TestSignedTransactionSizeLimit(t *testing.T) {
 	_, err = client.SubmitTransaction(context.Background(), exact)
 	require.NoError(t, err)
 }
+
+// 17-of-17 ML-DSA-44 MultiKey signed transactions fit under the 64 KiB cap,
+// while 18-of-18 exceed it and are rejected with ErrTransactionTooLarge.
+func TestSignedTransactionSizeLimit_MlDsa44MultiKey(t *testing.T) {
+	t.Parallel()
+
+	key, err := NewMlDsa44PrivateKeyFromSeed(bytes.Repeat([]byte{0x33}, MlDsa44PrivateKeySize))
+	require.NoError(t, err)
+	anyPk := key.PublicKey().ToAnyPublicKey()
+
+	buildMultiKey := func(n uint8) (*MultiKey, map[uint8]MessageSigner) {
+		mk := &MultiKey{SignaturesRequired: n}
+		signers := make(map[uint8]MessageSigner, n)
+		for i := range n {
+			mk.PubKeys = append(mk.PubKeys, anyPk)
+			signers[i] = key
+		}
+		return mk, signers
+	}
+
+	// 17-of-17 fits within MaxTransactionSizeBytes (65,536).
+	mk17, signers17 := buildMultiKey(17)
+	signer17, err := NewMultiKeySigner(mk17, signers17)
+	require.NoError(t, err)
+	var senderAddr AccountAddress
+	copy(senderAddr[:], signer17.AuthKey()[:])
+	raw17 := makeRawTxn(senderAddr)
+	signed17, err := SignTransaction(signer17, raw17)
+	require.NoError(t, err)
+	require.NoError(t, signed17.CheckSize())
+	rawBytes17, err := signed17.Bytes()
+	require.NoError(t, err)
+	assert.LessOrEqual(t, len(rawBytes17), MaxTransactionSizeBytes)
+	msg17, err := raw17.SigningMessage()
+	require.NoError(t, err)
+	assert.True(t, signed17.Authenticator.Verify(msg17))
+
+	// 18-of-18 exceeds MaxTransactionSizeBytes (65,536).
+	mk18, signers18 := buildMultiKey(18)
+	_, err = NewMultiKeySigner(mk18, signers18)
+	require.ErrorIs(t, err, ErrTransactionTooLarge)
+}
