@@ -118,7 +118,13 @@ func (key *MultiEd25519PublicKey) Bytes() []byte {
 //   - [CryptoMaterial]
 func (key *MultiEd25519PublicKey) FromBytes(bytes []byte) error {
 	keyBytesLength := len(bytes)
-	numKeys := keyBytesLength / ed25519.PublicKeySize
+	// A valid encoding is N concatenated 32-byte public keys followed by a single
+	// threshold byte, i.e. length == N*PublicKeySize + 1 (N >= 0). Reject anything
+	// else before indexing, so a short or empty slice cannot panic at bytes[-1].
+	if keyBytesLength == 0 || (keyBytesLength-1)%ed25519.PublicKeySize != 0 {
+		return fmt.Errorf("multi ed25519 public key has invalid length %d", keyBytesLength)
+	}
+	numKeys := (keyBytesLength - 1) / ed25519.PublicKeySize
 	signaturesRequired := bytes[keyBytesLength-1]
 
 	pubKeys := make([]*Ed25519PublicKey, numKeys)
@@ -329,6 +335,13 @@ func (e *MultiEd25519Signature) Bytes() []byte {
 // Implements:
 //   - [CryptoMaterial]
 func (e *MultiEd25519Signature) FromBytes(bytes []byte) error {
+	// A valid encoding is N concatenated 64-byte signatures followed by a 4-byte
+	// bitmap, i.e. length == N*SignatureSize + MultiEd25519BitmapLen. Reject
+	// anything else before slicing, so a short or empty input cannot panic at
+	// bytes[len-MultiEd25519BitmapLen:] with a negative lower bound.
+	if len(bytes) < MultiEd25519BitmapLen || (len(bytes)-MultiEd25519BitmapLen)%ed25519.SignatureSize != 0 {
+		return fmt.Errorf("multi ed25519 signature has invalid length %d", len(bytes))
+	}
 	signatures := make([]*Ed25519Signature, len(bytes)/ed25519.SignatureSize)
 	for i := 0; (i+1)*ed25519.SignatureSize < len(bytes); i++ {
 		start := i * ed25519.SignatureSize
