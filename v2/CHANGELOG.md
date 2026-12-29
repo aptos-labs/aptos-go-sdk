@@ -5,6 +5,12 @@ adheres to the format set out by [Keep a Changelog](https://keepachangelog.com/e
 
 # Unreleased
 
+- [`Feature`] Add FIPS 204 ML-DSA-44 (post-quantum) accounts and crypto types publicly in v2 (#262)
+  - Public crypto re-exports in `aptos`: `MlDsa44PrivateKey`, `MlDsa44PublicKey`, `MlDsa44Signature`, `MlDsa44Authenticator`, `GenerateMlDsa44PrivateKey`, `NewMlDsa44PrivateKeyFromSeed`, `MlDsa44PrivateKeyFromDerivationPath`, `NewMlDsa44SingleSigner`, `AnyPublicKeyVariantMlDsa44` (variant 6), `AnySignatureVariantMlDsa44` (variant 5), `PrivateKeyVariantMlDsa44`, and `MlDsa44*` size / AIP-80 prefix constants (32-byte seed `ξ` private key, 1,312-byte public key, 2,420-byte hedged signature)
+  - `account.NewMlDsa44`, `account.FromMlDsa44PrivateKey`, `account.FromMlDsa44Mnemonic`, `account.FromMlDsa44DerivationPath` (SLIP-0010 with `"ML-DSA-44 seed"` outputting 32-byte `ξ = k_d` on strict hardened Aptos paths `m/44'/637'/a'/c'/i'`), and ML-DSA-44 support in `account.FromAIP80` (`ml-dsa-44-priv-0x...`) and `account.FromPrivateKeyHex`
+  - Full `SingleSigner`, `MultiKey` / `MultiKeySigner` (candidate sorting by signature size and 64 KiB cap — up to 17 ML-DSA-44 signatures), multi-agent, fee-payer, BCS offline parsing, and simulation (2,420 zero-byte dummy signature) support
+- [`Test`] Vendor the aptos-core shared ML-DSA-44 crypto and signed-transaction test vectors (single sender, fee payer, 2-of-2 ML-DSA-44 + Ed25519 MultiKey) and SLIP-0010 derivation vectors (#262)
+
 # v2.4.1 (12/16/2026)
 
 - [`Fix`] Retract `v2.4.0` in `v2/go.mod` (`v2.4.0` was tagged before the v2 release prep commit)
