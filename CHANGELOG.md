@@ -5,6 +5,17 @@ adheres to the format set out by [Keep a Changelog](https://keepachangelog.com/e
 
 # Unreleased
 
+# v1.16.0 (12/29/2026)
+
+- [`Feature`] Add FIPS 204 ML-DSA-44 (post-quantum) signature support to the v1 and v2 modules (#262)
+  - `crypto.MlDsa44PrivateKey` / `MlDsa44PublicKey` / `MlDsa44Signature` / `MlDsa44Authenticator` (32-byte seed `ξ` private key, 1,312-byte public key, 2,420-byte signature) via `github.com/cloudflare/circl/sign/mldsa/mldsa44`, with hedged (randomized) signing by default, mutex-guarded key material, redacted `String()` / `GoString()` / `Format()`, and `MarshalJSON` / `GobEncode` refusal
+  - `AnyPublicKey` variant 6 (`AnyPublicKeyVariantMlDsa44`) and `AnySignature` variant 5 (`AnySignatureVariantMlDsa44`), usable with `SingleSigner`, `MultiKey` / `MultiKeySigner` (candidate sorting by signature size and 64 KiB cap — up to 17 ML-DSA-44 signatures), multi-agent, fee-payer, and simulation authenticators (2,420 zero-byte dummy signature)
+  - `NewMlDsa44Account`, `crypto.GenerateMlDsa44PrivateKey`, and `crypto.NewMlDsa44PrivateKeyFromSeed` for ML-DSA-44 SingleKey accounts
+  - SLIP-0010 / BIP-44 mnemonic key derivation for ML-DSA-44 accounts: `NewMlDsa44AccountFromMnemonic`, `NewMlDsa44AccountFromDerivationPath`, `crypto.MlDsa44PrivateKeyFromDerivationPath`, `hd.DeriveMlDsa44PrivateKey`, `hd.IsValidMlDsa44HardenedPath`, `hd.Slip10MlDsa44Seed` (`"ML-DSA-44 seed"`), outputting 32-byte `ξ = k_d` on strict 5-segment hardened Aptos paths (`m/44'/637'/a'/c'/i'`)
+  - AIP-80 formatting and parsing prefixes `ml-dsa-44-priv-` (`PrivateKeyVariantMlDsa44`), `ml-dsa-44-pub-` (`MlDsa44PublicKeyAIP80Prefix`), and `ml-dsa-44-sig-` (`MlDsa44SignatureAIP80Prefix`)
+- [`Test`] Vendor the aptos-core shared ML-DSA-44 crypto and signed-transaction test vectors (single sender, fee payer, 2-of-2 ML-DSA-44 + Ed25519 MultiKey) and SLIP-0010 derivation vectors (#262)
+- [`Test`] Recompile the `fungible_asset` example Move package for Aptos CLI 9.7.0 (#263)
+
 # v1.15.1 (12/16/2026)
 
 - [`Breaking`] [`Security`] Private keys (`crypto.Ed25519PrivateKey`, `Secp256k1PrivateKey`, `SlhDsaSha2128sPrivateKey`) now refuse `encoding/json` and `encoding/gob`: `MarshalJSON` / `GobEncode` return `crypto.ErrPrivateKeyNotSerializable` instead of writing the seed (e.g. `json.Marshal(aptos.NewEd25519Account())` printed the base64 Ed25519 seed via the exported `Account.Signer`, and gob wrote SLH-DSA seeds). Export keys deliberately with `ToAIP80` / `ToHex` / `Bytes`; BCS and AIP-80 are unchanged
