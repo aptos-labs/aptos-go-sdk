@@ -123,6 +123,62 @@ func TestTransactionAuthenticator_BCS_RoundTrip_Ed25519(t *testing.T) {
 	assert.Equal(t, crypto.AccountAuthenticatorEd25519, deserializedEd25519.Sender.Variant)
 }
 
+func TestTransactionAuthenticator_BCS_RoundTrip_MultiEd25519(t *testing.T) {
+	t.Parallel()
+
+	msg := []byte("multi-ed25519 transaction authenticator")
+	pubKeys := make([]*crypto.Ed25519PublicKey, 0, 3)
+	sigs := make([]*crypto.Ed25519Signature, 0, 2)
+	for i := range 3 {
+		key, err := crypto.GenerateEd25519PrivateKey()
+		require.NoError(t, err)
+		pubKey, ok := key.PubKey().(*crypto.Ed25519PublicKey)
+		require.True(t, ok)
+		pubKeys = append(pubKeys, pubKey)
+		if i < 2 {
+			sig, err := key.SignMessage(msg)
+			require.NoError(t, err)
+			edSig, ok := sig.(*crypto.Ed25519Signature)
+			require.True(t, ok)
+			sigs = append(sigs, edSig)
+		}
+	}
+
+	// 2-of-3, signed by keys 0 and 1.
+	auth := &crypto.AccountAuthenticator{
+		Variant: crypto.AccountAuthenticatorMultiEd25519,
+		Auth: &crypto.MultiEd25519Authenticator{
+			PubKey: &crypto.MultiEd25519PublicKey{PubKeys: pubKeys, SignaturesRequired: 2},
+			Sig:    &crypto.MultiEd25519Signature{Signatures: sigs, Bitmap: [crypto.MultiEd25519BitmapLen]byte{0xC0}},
+		},
+	}
+
+	txnAuth, err := NewTransactionAuthenticator(auth)
+	require.NoError(t, err)
+	require.True(t, txnAuth.Verify(msg))
+
+	serialized, err := bcs.Serialize(txnAuth)
+	require.NoError(t, err)
+
+	// TransactionAuthenticator::MultiEd25519 is the variant index, then the public key and the
+	// signature as BCS bytes. There is no AccountAuthenticator variant index in between.
+	const pubKeyLen = 3*32 + 1
+	const sigLen = 2*64 + crypto.MultiEd25519BitmapLen
+	require.Len(t, serialized, 1+1+pubKeyLen+2+sigLen)
+	assert.Equal(t, byte(TransactionAuthenticatorMultiEd25519), serialized[0])
+	assert.Equal(t, byte(pubKeyLen), serialized[1])
+
+	deserialized := &TransactionAuthenticator{}
+	err = bcs.Deserialize(deserialized, serialized)
+	require.NoError(t, err)
+	assert.Equal(t, TransactionAuthenticatorMultiEd25519, deserialized.Variant)
+	assert.True(t, deserialized.Verify(msg))
+
+	reserialized, err := bcs.Serialize(deserialized)
+	require.NoError(t, err)
+	assert.Equal(t, serialized, reserialized)
+}
+
 func TestTransactionAuthenticator_BCS_RoundTrip_SingleSender(t *testing.T) {
 	t.Parallel()
 
