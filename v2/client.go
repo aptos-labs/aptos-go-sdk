@@ -94,6 +94,8 @@ type Client interface {
 	SignAndSubmitTransaction(ctx context.Context, signer TransactionSigner, payload Payload, opts ...TransactionOption) (*SubmitResult, error)
 
 	// WaitForTransaction waits for a transaction to be confirmed.
+	// If it was committed but failed, both the transaction and a [TransactionError],
+	// which matches [ErrTransactionFailed], are returned.
 	WaitForTransaction(ctx context.Context, hash string, opts ...PollOption) (*Transaction, error)
 
 	// Transaction returns a transaction by hash.

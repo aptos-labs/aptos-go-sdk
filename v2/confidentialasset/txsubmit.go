@@ -143,9 +143,6 @@ func (c *Client) SubmitWithSimulatedGas(ctx context.Context, signer aptos.Transa
 	if err != nil {
 		return nil, fmt.Errorf("%s: wait: %w", label, err)
 	}
-	if !tx.Success {
-		return nil, fmt.Errorf("%s: committed but failed: %s", label, tx.VMStatus)
-	}
 	return tx, nil
 }
 

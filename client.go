@@ -235,6 +235,8 @@ type AptosRpcClient interface {
 	// PollForTransaction waits up to 10 seconds for a transaction to be done, polling at 10Hz
 	// Accepts options PollPeriod and PollTimeout which should wrap time.Duration values.
 	// Not just a degenerate case of PollForTransactions, it may return additional information for the single transaction polled.
+	//
+	// If the transaction was committed but failed, it returns both the transaction and a [TransactionFailedError].
 	PollForTransaction(hash string, options ...any) (*api.UserTransaction, error)
 
 	// PollForTransactions Waits up to 10 seconds for transactions to be done, polling at 10Hz
@@ -247,9 +249,13 @@ type AptosRpcClient interface {
 	//
 	//	hashes := []string{"0x1234", "0x4567"}
 	//	err := client.PollForTransactions(hashes, PollPeriod(500 * time.Milliseconds), PollTimeout(5 * time.Seconds))
+	//
+	// Returns a [TransactionFailedError] for each transaction that was committed but failed, joined with [errors.Join].
 	PollForTransactions(txnHashes []string, options ...any) error
 
 	// WaitForTransaction Do a long-GET for one transaction and wait for it to complete
+	//
+	// If the transaction was committed but failed, it returns both the transaction and a [TransactionFailedError].
 	//
 	//	data, err := client.WaitForTransaction("0x1234")
 	WaitForTransaction(txnHash string, options ...any) (*api.UserTransaction, error)
@@ -697,6 +703,8 @@ func (client *Client) TransactionByVersion(version uint64) (*api.CommittedTransa
 }
 
 // PollForTransaction Waits up to 10 seconds for as single transaction to be done, polling at 10Hz
+//
+// If the transaction was committed but failed, it returns both the transaction and a [TransactionFailedError].
 func (client *Client) PollForTransaction(hash string, options ...any) (*api.UserTransaction, error) {
 	return client.nodeClient.PollForTransaction(hash, options...)
 }
@@ -711,11 +719,15 @@ func (client *Client) PollForTransaction(hash string, options ...any) (*api.User
 //
 //	hashes := []string{"0x1234", "0x4567"}
 //	err := client.PollForTransactions(hashes, PollPeriod(500 * time.Milliseconds), PollTimeout(5 * time.Seconds))
+//
+// Returns a [TransactionFailedError] for each transaction that was committed but failed, joined with [errors.Join].
 func (client *Client) PollForTransactions(txnHashes []string, options ...any) error {
 	return client.nodeClient.PollForTransactions(txnHashes, options...)
 }
 
 // WaitForTransaction Do a long-GET for one transaction and wait for it to complete
+//
+// If the transaction was committed but failed, it returns both the transaction and a [TransactionFailedError].
 //
 //	data, err := client.WaitForTransaction("0x1234")
 func (client *Client) WaitForTransaction(txnHash string, options ...any) (*api.UserTransaction, error) {

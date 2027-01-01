@@ -20,6 +20,7 @@ adheres to the format set out by [Keep a Changelog](https://keepachangelog.com/e
 - [`Fix`] `Transactions`, `AccountTransactions`, `EventsByHandle`, and `EventsByCreationNumber` without a start and with a limit over 100 return the latest items, without duplicates or gaps. `BlockByHeight` and `BlockByVersion` return every transaction of a large block once
 - [`Fix`] `SubmitTransaction` and `BatchSubmitTransaction` look up the hash if the outcome is ambiguous (connection error, 408, or 5xx), and return the new `UnknownSubmissionError` with the hash if the transaction isn't found
 - [`Fix`] `PollForTransaction`, `PollForTransactions`, and `WaitForTransaction` respect `PollTimeout` while a request is in progress, return 4xx errors other than 404, 408, and 429 right away, and report the hash and last error on a timeout
+- [`Breaking`] `WaitForTransaction`, `PollForTransaction`, and `PollForTransactions` return the new `TransactionFailedError`, with the hash and VM status, if a transaction was committed but failed, like the other Aptos SDKs. The single transaction functions still return the transaction too. Previously the error was nil, and `Success` had to be checked. `FundAccount` also returns an error if the funding transaction failed
 - [`Fix`] Fix data races in the cached chain ID of `NodeClient` and in `SignedTransaction.Hash`
 
 # v1.16.0 (12/29/2026)

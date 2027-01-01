@@ -320,10 +320,6 @@ func submitAndWait(client *aptos.Client, sender *aptos.Account, payload aptos.Tr
 		panic("Failed to wait for transaction: " + err.Error())
 	}
 
-	if !txn.Success {
-		panic("Transaction failed: " + submitResponse.Hash)
-	}
-
 	// Now check that there's no event for failed multisig
 	// TODO: make this a function on the user transaction
 	for _, event := range txn.Events {

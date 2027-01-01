@@ -69,12 +69,9 @@ func sendManyTransactionsSerially(networkConfig aptos.NetworkConfig, numTransact
 	}
 
 	// Wait on last transaction
-	response, err := client.WaitForTransaction(responses[numTransactions-1].Hash)
+	_, err := client.WaitForTransaction(responses[numTransactions-1].Hash)
 	if err != nil {
 		panic("Failed to wait for transaction:" + err.Error())
-	}
-	if !response.Success {
-		panic("Transaction failed due to " + response.VmStatus)
 	}
 }
 

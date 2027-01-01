@@ -398,7 +398,8 @@ func (c *FakeClient) SignAndSubmitTransaction(ctx context.Context, signer aptos.
 	return &aptos.SubmitResult{Hash: hash}, nil
 }
 
-// WaitForTransaction waits for a transaction to be confirmed.
+// WaitForTransaction waits for a transaction to be confirmed. Like the real
+// client, it returns a failed transaction together with an [aptos.TransactionError].
 func (c *FakeClient) WaitForTransaction(ctx context.Context, hash string, opts ...aptos.PollOption) (*aptos.Transaction, error) {
 	c.record("WaitForTransaction", hash)
 	if err := c.getError("WaitForTransaction"); err != nil {
@@ -416,6 +417,9 @@ func (c *FakeClient) WaitForTransaction(ctx context.Context, hash string, opts .
 			VMStatus: "Executed successfully",
 			Version:  1000,
 		}, nil
+	}
+	if !txn.Success {
+		return txn, &aptos.TransactionError{Hash: hash, Message: txn.VMStatus}
 	}
 	return txn, nil
 }

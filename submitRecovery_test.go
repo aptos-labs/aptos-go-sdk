@@ -156,6 +156,43 @@ func TestPollForTransaction_Errors(t *testing.T) {
 	require.ErrorContains(t, err, "pending")
 }
 
+func TestPollForTransaction_FailedExecution(t *testing.T) {
+	t.Parallel()
+	const vmStatus = "Move abort in 0x1::coin: EINSUFFICIENT_BALANCE(0x10006)"
+	var lateRequests atomic.Int32
+	client, server := newMockClient(t, func(w http.ResponseWriter, r *http.Request) {
+		hash := r.URL.Path[strings.LastIndex(r.URL.Path, "/")+1:]
+		if hash == "0xlate" && lateRequests.Add(1) < 3 {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		failed := strings.HasPrefix(hash, "0xbad")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"type": "user_transaction", "hash": hash, "success": !failed, "vm_status": vmStatus,
+		})
+	})
+	defer server.Close()
+
+	txn, err := client.WaitForTransaction("0xbad1")
+	var failure *TransactionFailedError
+	require.ErrorAs(t, err, &failure)
+	assert.Equal(t, "0xbad1", failure.Hash)
+	assert.Equal(t, vmStatus, failure.VmStatus)
+	require.ErrorContains(t, err, vmStatus)
+	require.NotNil(t, txn, "the transaction is returned with the error")
+	assert.False(t, txn.Success)
+
+	// Every transaction is waited for, and every failure is reported
+	err = client.PollForTransactions([]string{"0xbad1", "0xlate", "0xbad2"}, PollPeriod(time.Millisecond))
+	require.ErrorAs(t, err, &failure)
+	require.ErrorContains(t, err, "0xbad1")
+	require.ErrorContains(t, err, "0xbad2")
+	require.NotContains(t, err.Error(), "0xlate")
+	assert.Equal(t, int32(3), lateRequests.Load())
+
+	require.NoError(t, client.PollForTransactions([]string{"0xgood"}, PollPeriod(time.Millisecond)))
+}
+
 func TestPollForTransaction_Deadline(t *testing.T) {
 	t.Parallel()
 	release := make(chan struct{})
@@ -173,7 +210,7 @@ func TestPollForTransaction_Deadline(t *testing.T) {
 			w.WriteHeader(http.StatusNotFound)
 			return
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"type": "user_transaction", "hash": "0x1"})
+		_ = json.NewEncoder(w).Encode(map[string]any{"type": "user_transaction", "hash": "0x1", "success": true})
 	})
 	defer server.Close()
 	defer close(release)

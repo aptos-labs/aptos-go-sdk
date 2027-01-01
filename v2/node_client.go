@@ -523,6 +523,9 @@ func (c *nodeClient) SignAndSubmitTransaction(ctx context.Context, signer Transa
 // errors) are retried until the timeout, any other error is returned right away.
 // After a timeout, the error matches [ErrTimeout] and has the hash and the last
 // error. The transaction may still be committed until it expires.
+//
+// If the transaction was committed but failed, both the transaction and a
+// [TransactionError], which matches [ErrTransactionFailed], are returned.
 func (c *nodeClient) WaitForTransaction(ctx context.Context, hash string, opts ...PollOption) (*Transaction, error) {
 	config := &PollConfig{
 		PollInterval: 1 * time.Second,
@@ -561,6 +564,9 @@ func (c *nodeClient) WaitForTransaction(ctx context.Context, hash string, opts .
 				backoff = max(config.PollInterval, min(2*backoff, maxPollBackoff))
 			}
 		case txn.Type != "pending_transaction":
+			if !txn.Success {
+				return txn, &TransactionError{Hash: hash, Message: txn.VMStatus}
+			}
 			return txn, nil
 		default:
 			lastErr = nil

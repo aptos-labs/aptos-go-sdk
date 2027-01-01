@@ -203,11 +203,25 @@ func TestWaitForTransaction_Errors(t *testing.T) {
 		node := &fakeNode{replies: []func(http.ResponseWriter){
 			reply(http.StatusNotFound, ""), reply(http.StatusTooManyRequests, ""), reply(http.StatusRequestTimeout, ""),
 			reply(http.StatusServiceUnavailable, ""), dropConnection,
-			reply(http.StatusOK, `{"type":"pending_transaction"}`), reply(http.StatusOK, `{"type":"user_transaction","success":false}`),
+			reply(http.StatusOK, `{"type":"pending_transaction"}`), reply(http.StatusOK, `{"type":"user_transaction","success":true}`),
 		}}
 		txn, err := newRetryTestClient(t, anyPath(node)).WaitForTransaction(context.Background(), "0x1", poll...)
 		require.NoError(t, err)
-		assert.False(t, txn.Success)
+		assert.True(t, txn.Success)
+	})
+	t.Run("failed execution is an error, with the transaction", func(t *testing.T) {
+		t.Parallel()
+		node := &fakeNode{replies: []func(http.ResponseWriter){
+			reply(http.StatusOK, `{"type":"user_transaction","success":false,"vm_status":"Out of gas","gas_used":"7"}`),
+		}}
+		txn, err := newRetryTestClient(t, anyPath(node)).WaitForTransaction(context.Background(), "0x1", poll...)
+		require.ErrorIs(t, err, ErrTransactionFailed)
+		var failure *TransactionError
+		require.ErrorAs(t, err, &failure)
+		assert.Equal(t, "0x1", failure.Hash)
+		require.ErrorContains(t, err, "Out of gas")
+		require.NotNil(t, txn)
+		assert.Equal(t, uint64(7), txn.GasUsed)
 	})
 	t.Run("other 4xx is returned right away", func(t *testing.T) {
 		t.Parallel()

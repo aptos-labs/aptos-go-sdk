@@ -571,6 +571,13 @@ func TestFakeClient_WaitForTransaction(t *testing.T) {
 	})
 }
 
+func TestFakeClient_WaitForTransaction_Failed(t *testing.T) {
+	txn := SampleFailedTransaction()
+	result, err := NewFakeClient().WithTransaction(txn).WaitForTransaction(context.Background(), txn.Hash)
+	require.ErrorIs(t, err, aptos.ErrTransactionFailed)
+	assert.Equal(t, txn, result)
+}
+
 func TestFakeClient_WaitForTransaction_Error(t *testing.T) {
 	client := NewFakeClient().WithError("WaitForTransaction", aptos.ErrNotFound)
 	ctx := context.Background()

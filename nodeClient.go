@@ -446,6 +446,8 @@ func (p *transactionPoller) timeoutError(name string, hashes ...string) error {
 // Errors that can go away by themselves, such as 429s, 5xxs, and connection errors, are retried until the timeout. Any
 // other error is returned right away.
 //
+// If the transaction was committed but failed, it returns both the transaction and a [TransactionFailedError].
+//
 // Note that after a timeout, the transaction may still be committed until it expires.
 func (rc *NodeClient) PollForTransaction(hash string, options ...any) (*api.UserTransaction, error) {
 	poller, err := rc.newTransactionPoller(options...)
@@ -462,7 +464,11 @@ func (rc *NodeClient) PollForTransaction(hash string, options ...any) (*api.User
 		}
 		if txn != nil {
 			slog.Debug("txn done", "hash", hash)
-			return txn.UserTransaction()
+			userTxn, err := txn.UserTransaction()
+			if err != nil {
+				return nil, err
+			}
+			return userTxn, transactionFailure(hash, txn)
 		}
 		endpoint = "transactions/by_hash"
 		if !poller.sleep() {
@@ -474,37 +480,44 @@ func (rc *NodeClient) PollForTransaction(hash string, options ...any) (*api.User
 // PollForTransactions waits up to 10 seconds for transactions to be done, polling at 10Hz
 // Accepts options PollPeriod and PollTimeout which should wrap time.Duration values.
 //
-// Errors are handled as in [NodeClient.PollForTransaction].
+// Errors are handled as in [NodeClient.PollForTransaction]. If transactions were committed but failed, it still waits for
+// the others, and then returns a [TransactionFailedError] for each of them, joined with [errors.Join].
 func (rc *NodeClient) PollForTransactions(txnHashes []string, options ...any) error {
 	poller, err := rc.newTransactionPoller(options...)
 	if err != nil {
 		return err
 	}
 
+	var failures []error
 	pending := slices.Clone(txnHashes)
 	for len(pending) > 0 {
 		if !poller.sleep() {
-			return poller.timeoutError("PollForTransactions", pending...)
+			return errors.Join(append(failures, poller.timeoutError("PollForTransactions", pending...))...)
 		}
 		remaining := pending[:0]
 		for _, hash := range pending {
 			txn, err := poller.poll("transactions/by_hash", hash)
 			if err != nil {
-				return err
+				return errors.Join(append(failures, err)...)
 			}
 			if txn == nil {
 				remaining = append(remaining, hash)
-			} else {
-				slog.Debug("txn done", "hash", hash)
+				continue
+			}
+			slog.Debug("txn done", "hash", hash)
+			if failure := transactionFailure(hash, txn); failure != nil {
+				failures = append(failures, failure)
 			}
 		}
 		pending = remaining
 	}
-	return nil
+	return errors.Join(failures...)
 }
 
 // WaitForTransaction does a long-GET for one transaction and wait for it to complete.
 // Initially poll at 10 Hz for up to 1 second if node replies with 404 (wait for txn to propagate).
+//
+// If the transaction was committed but failed, it returns both the transaction and a [TransactionFailedError].
 //
 // Optional arguments:
 //   - PollPeriod: time.Duration, how often to poll for the transaction. Default 100ms.
