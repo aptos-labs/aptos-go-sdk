@@ -114,10 +114,15 @@ func (key *Secp256k1PrivateKey) FromBytes(bytes []byte) error {
 	if len(bytes) != Secp256k1PrivateKeyLength {
 		return fmt.Errorf("secp256k1 private key must be %d bytes", Secp256k1PrivateKeyLength)
 	}
+	// PrivKeyFromBytes would reduce the value modulo the curve order, silently giving another (or the zero) key
+	var scalar secp256k1.ModNScalar
+	if overflow := scalar.SetByteSlice(bytes); overflow || scalar.IsZero() {
+		return errors.New("secp256k1 private key must be between 1 and the curve order minus 1")
+	}
 
 	key.mu.Lock()
 	defer key.mu.Unlock()
-	key.Inner = secp256k1.PrivKeyFromBytes(bytes)
+	key.Inner = secp256k1.NewPrivateKey(&scalar)
 	// Clear cached value since key changed
 	key.cachedPubKey = nil
 	return nil

@@ -152,7 +152,8 @@ func (ea *MultiEd25519TransactionAuthenticator) Verify(msg []byte) bool {
 
 // region MultiEd25519TransactionAuthenticator bcs.Struct
 func (ea *MultiEd25519TransactionAuthenticator) MarshalBCS(ser *bcs.Serializer) {
-	ea.Sender.MarshalBCS(ser)
+	// Only the inner authenticator is written, the transaction authenticator already has the variant
+	ea.Sender.Auth.MarshalBCS(ser)
 }
 
 func (ea *MultiEd25519TransactionAuthenticator) UnmarshalBCS(des *bcs.Deserializer) {

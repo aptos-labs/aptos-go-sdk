@@ -31,6 +31,11 @@ type MultiEd25519PublicKey struct {
 	SignaturesRequired uint8
 }
 
+// validMultiEd25519Threshold tells if the number of keys and signatures required are accepted on-chain.
+func validMultiEd25519Threshold(numKeys int, signaturesRequired uint8) bool {
+	return numKeys <= MultiEd25519BitmapLen*8 && signaturesRequired > 0 && int(signaturesRequired) <= numKeys
+}
+
 // Verify verifies a multi-ed25519 signature against a message.
 //
 // The bitmap in the signature indicates which public keys were used to sign.
@@ -43,37 +48,30 @@ func (key *MultiEd25519PublicKey) Verify(msg []byte, signature Signature) bool {
 		return false
 	}
 
-	verified := uint8(0)
+	if !validMultiEd25519Threshold(len(key.PubKeys), key.SignaturesRequired) {
+		return false
+	}
+	if len(sig.Signatures) < int(key.SignaturesRequired) {
+		return false
+	}
+
+	// The set bits give the key of each signature, in order. As on-chain, every signature must be valid.
 	sigIndex := 0
-
-	// Use bitmap to determine which public keys signed and map them to signatures.
-	for i, pubKey := range key.PubKeys {
-		byteIndex := i / 8
-		bitIndex := uint(7 - (i % 8)) // Bitmap is big-endian within each byte
-
-		// If the bitmap does not have a byte for this index, treat as not signed.
-		if byteIndex >= len(sig.Bitmap) {
+	for i := range MultiEd25519BitmapLen * 8 {
+		// The first key is the most significant bit of each byte
+		if (sig.Bitmap[i/8]>>(7-i%8))&0x1 == 0 {
 			continue
 		}
-
-		if ((sig.Bitmap[byteIndex] >> bitIndex) & 0x1) == 0 {
-			// This public key did not participate in signing.
-			continue
-		}
-
-		// This public key is indicated as a signer; use the next signature.
-		if sigIndex >= len(sig.Signatures) {
-			// Malformed: bitmap indicates more signers than provided signatures.
+		if i >= len(key.PubKeys) || sigIndex >= len(sig.Signatures) {
 			return false
 		}
-
-		if pubKey.Verify(msg, sig.Signatures[sigIndex]) {
-			verified++
+		if !key.PubKeys[i].Verify(msg, sig.Signatures[sigIndex]) {
+			return false
 		}
 		sigIndex++
 	}
 
-	return verified >= key.SignaturesRequired
+	return sigIndex == len(sig.Signatures)
 }
 
 // AuthKey returns the AuthenticationKey for this public key.
@@ -112,8 +110,14 @@ func (key *MultiEd25519PublicKey) FromBytes(bytes []byte) error {
 	if len(bytes) < ed25519.PublicKeySize+1 {
 		return errors.New("multi-ed25519 public key too short")
 	}
+	if len(bytes)%ed25519.PublicKeySize != 1 {
+		return fmt.Errorf("invalid multi-ed25519 public key size %d", len(bytes))
+	}
 
 	numKeys := (len(bytes) - 1) / ed25519.PublicKeySize
+	if threshold := bytes[len(bytes)-1]; !validMultiEd25519Threshold(numKeys, threshold) {
+		return fmt.Errorf("invalid multi-ed25519 public key: %d of %d signatures required", threshold, numKeys)
+	}
 	key.PubKeys = make([]*Ed25519PublicKey, numKeys)
 
 	for i := range numKeys {
@@ -196,6 +200,9 @@ func (e *MultiEd25519Signature) Bytes() []byte {
 func (e *MultiEd25519Signature) FromBytes(bytes []byte) error {
 	if len(bytes) < ed25519.SignatureSize+MultiEd25519BitmapLen {
 		return errors.New("multi-ed25519 signature too short")
+	}
+	if (len(bytes)-MultiEd25519BitmapLen)%ed25519.SignatureSize != 0 {
+		return fmt.Errorf("invalid multi-ed25519 signature size %d", len(bytes))
 	}
 
 	numSigs := (len(bytes) - MultiEd25519BitmapLen) / ed25519.SignatureSize

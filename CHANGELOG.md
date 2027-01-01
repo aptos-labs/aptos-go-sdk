@@ -6,6 +6,9 @@ adheres to the format set out by [Keep a Changelog](https://keepachangelog.com/e
 # Unreleased
 
 - [`Breaking`] [`Fix`] Correct the BCS variants of the signed integer `TypeTag`s to match the chain: `i8`, `i16`, `i32`, `i64`, `i128`, and `i256` are now 12 to 17 instead of 11 to 16, so e.g. `i64` was read as `i32` on-chain. 11 is the function type, which is not supported: decoding it is an error
+- [`Breaking`] [`Security`] `crypto.Secp256k1PrivateKey.FromBytes` / `FromHex` reject zero and values of at least the curve order, which were silently reduced to another (or the zero) key
+- [`Fix`] MultiEd25519 signed transactions no longer have a duplicate variant byte, which made them invalid
+- [`Breaking`] [`Security`] `crypto.MultiEd25519PublicKey` and `MultiEd25519Signature` reject input of a wrong size (previously a panic) and thresholds that are 0 or above the number of keys
 - [`Fix`] `ParseTypeTag` no longer panics on trailing whitespace, accepts whitespace around type arguments, and rejects malformed input such as `vector<u8><u64>`, `0x1::a::B<u8>C`, and identifiers that start with a digit
 
 # v1.16.0 (12/29/2026)

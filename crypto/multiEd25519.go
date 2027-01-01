@@ -26,6 +26,11 @@ type MultiEd25519PublicKey struct {
 	SignaturesRequired uint8
 }
 
+// validMultiEd25519Threshold tells if the number of keys and signatures required are accepted on-chain
+func validMultiEd25519Threshold(numKeys int, signaturesRequired uint8) bool {
+	return numKeys <= MultiEd25519BitmapLen*8 && signaturesRequired > 0 && int(signaturesRequired) <= numKeys
+}
+
 // region MultiEd25519PublicKey VerifyingKey implementation
 
 // Verify verifies the signature against the message
@@ -37,6 +42,10 @@ type MultiEd25519PublicKey struct {
 func (key *MultiEd25519PublicKey) Verify(msg []byte, signature Signature) bool {
 	switch sig := signature.(type) {
 	case *MultiEd25519Signature:
+		if !validMultiEd25519Threshold(len(key.PubKeys), key.SignaturesRequired) {
+			return false
+		}
+
 		// Get the indices of keys that signed from the bitmap
 		keyIndices := sig.BitmapIndices()
 
@@ -117,9 +126,15 @@ func (key *MultiEd25519PublicKey) Bytes() []byte {
 // Implements:
 //   - [CryptoMaterial]
 func (key *MultiEd25519PublicKey) FromBytes(bytes []byte) error {
-	keyBytesLength := len(bytes)
-	numKeys := keyBytesLength / ed25519.PublicKeySize
-	signaturesRequired := bytes[keyBytesLength-1]
+	// Keys, followed by a byte for the number of signatures required
+	if len(bytes)%ed25519.PublicKeySize != 1 {
+		return fmt.Errorf("invalid multi ed25519 public key size %d", len(bytes))
+	}
+	numKeys := len(bytes) / ed25519.PublicKeySize
+	signaturesRequired := bytes[len(bytes)-1]
+	if !validMultiEd25519Threshold(numKeys, signaturesRequired) {
+		return fmt.Errorf("invalid multi ed25519 public key: %d of %d signatures required", signaturesRequired, numKeys)
+	}
 
 	pubKeys := make([]*Ed25519PublicKey, numKeys)
 	for i := range numKeys {
@@ -329,8 +344,12 @@ func (e *MultiEd25519Signature) Bytes() []byte {
 // Implements:
 //   - [CryptoMaterial]
 func (e *MultiEd25519Signature) FromBytes(bytes []byte) error {
+	// Signatures, followed by the bitmap of the keys that signed
+	if len(bytes) < MultiEd25519BitmapLen || (len(bytes)-MultiEd25519BitmapLen)%ed25519.SignatureSize != 0 {
+		return fmt.Errorf("invalid multi ed25519 signature size %d", len(bytes))
+	}
 	signatures := make([]*Ed25519Signature, len(bytes)/ed25519.SignatureSize)
-	for i := 0; (i+1)*ed25519.SignatureSize < len(bytes); i++ {
+	for i := range signatures {
 		start := i * ed25519.SignatureSize
 		end := start + ed25519.SignatureSize
 		signatures[i] = &Ed25519Signature{}

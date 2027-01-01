@@ -99,7 +99,12 @@ func (key *Secp256k1PrivateKey) FromBytes(bytes []byte) error {
 	if len(bytes) != Secp256k1PrivateKeyLength {
 		return fmt.Errorf("invalid secp256k1 private key size %d", len(bytes))
 	}
-	key.Inner = secp256k1.PrivKeyFromBytes(bytes)
+	// PrivKeyFromBytes would reduce the value modulo the curve order, silently giving another (or the zero) key
+	var scalar secp256k1.ModNScalar
+	if overflow := scalar.SetByteSlice(bytes); overflow || scalar.IsZero() {
+		return errors.New("invalid secp256k1 private key: must be between 1 and the curve order minus 1")
+	}
+	key.Inner = secp256k1.NewPrivateKey(&scalar)
 	return nil
 }
 

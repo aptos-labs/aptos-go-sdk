@@ -1,6 +1,8 @@
 package crypto
 
 import (
+	"bytes"
+	"slices"
 	"testing"
 
 	"github.com/aptos-labs/aptos-go-sdk/bcs"
@@ -163,4 +165,36 @@ func createMultiEd25519Signature(t *testing.T, key1 *Ed25519PrivateKey, key2 *Ed
 		},
 		Bitmap: [4]byte{0xC0, 0x00, 0x00, 0x00},
 	}
+}
+
+func TestMultiEd25519_FromBytes_Malformed(t *testing.T) {
+	t.Parallel()
+	key, err := GenerateEd25519PrivateKey()
+	require.NoError(t, err)
+	oneKey := key.PubKey().Bytes()
+
+	for name, data := range map[string][]byte{
+		"empty":                    {},
+		"only threshold":           {1},
+		"no threshold":             oneKey,
+		"zero threshold":           append(slices.Clone(oneKey), 0),
+		"threshold above keys":     append(slices.Clone(oneKey), 2),
+		"more than the 32 allowed": append(bytes.Repeat(oneKey, 33), 1),
+	} {
+		require.Error(t, (&MultiEd25519PublicKey{}).FromBytes(data), name)
+	}
+	require.NoError(t, (&MultiEd25519PublicKey{}).FromBytes(append(slices.Clone(oneKey), 1)))
+
+	for _, size := range []int{0, 1, 3, 64, 67, 69} {
+		require.Error(t, (&MultiEd25519Signature{}).FromBytes(make([]byte, size)), "%d bytes", size)
+	}
+	require.NoError(t, (&MultiEd25519Signature{}).FromBytes(make([]byte, 68)))
+}
+
+func TestMultiEd25519PublicKey_Verify_Threshold(t *testing.T) {
+	t.Parallel()
+	key, err := GenerateEd25519PrivateKey()
+	require.NoError(t, err)
+	publicKey := &MultiEd25519PublicKey{PubKeys: []*Ed25519PublicKey{{Inner: key.PubKey().Bytes()}}}
+	assert.False(t, publicKey.Verify([]byte("message"), &MultiEd25519Signature{}), "no signature was required")
 }
