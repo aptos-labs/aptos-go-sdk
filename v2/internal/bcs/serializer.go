@@ -3,6 +3,7 @@ package bcs
 import (
 	"bytes"
 	"encoding/binary"
+	"fmt"
 	"math/big"
 	"slices"
 )
@@ -135,9 +136,30 @@ func (ser *Serializer) I256(v *big.Int) {
 	ser.serializeBigInt(32, v, true)
 }
 
+// bigIntFits tells if the value fits in an integer of the given number of bits, in two's complement if it is signed.
+func bigIntFits(v *big.Int, bits int, signed bool) bool {
+	if !signed {
+		return v.Sign() >= 0 && v.BitLen() <= bits
+	}
+	if v.Sign() < 0 {
+		// -2^(bits-1) is the only value of that bit length that fits
+		v = new(big.Int).Not(v)
+	}
+	return v.BitLen() < bits
+}
+
 func (ser *Serializer) serializeBigInt(size int, v *big.Int, signed bool) {
 	if v == nil {
 		ser.SetError(ErrNilValue)
+		return
+	}
+
+	if !bigIntFits(v, size*8, signed) {
+		kind := 'u'
+		if signed {
+			kind = 'i'
+		}
+		ser.SetError(fmt.Errorf("value out of range for %c%d: %s", kind, size*8, v))
 		return
 	}
 

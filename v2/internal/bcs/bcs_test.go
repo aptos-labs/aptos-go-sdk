@@ -2266,3 +2266,34 @@ func TestReadFixedBytesRejectsInvalidLength(t *testing.T) {
 	assert.Nil(t, des.ReadFixedBytes(-1))
 	require.ErrorIs(t, des.Error(), ErrNotEnoughBytes)
 }
+
+func TestSerializeBigInt_Range(t *testing.T) {
+	t.Parallel()
+	pow := func(bits uint, add int64) *big.Int {
+		v := new(big.Int).Lsh(big.NewInt(1), bits)
+		return v.Add(v, big.NewInt(add))
+	}
+	neg := func(v *big.Int) *big.Int { return new(big.Int).Neg(v) }
+
+	for name, test := range map[string]struct {
+		serialize func(*Serializer, *big.Int)
+		valid     []*big.Int
+		invalid   []*big.Int
+	}{
+		"u128": {(*Serializer).U128, []*big.Int{big.NewInt(0), pow(128, -1)}, []*big.Int{big.NewInt(-5), pow(128, 0)}},
+		"u256": {(*Serializer).U256, []*big.Int{big.NewInt(0), pow(256, -1)}, []*big.Int{big.NewInt(-5), pow(256, 0)}},
+		"i128": {(*Serializer).I128, []*big.Int{neg(pow(127, 0)), pow(127, -1)}, []*big.Int{neg(pow(127, 1)), pow(127, 0)}},
+		"i256": {(*Serializer).I256, []*big.Int{neg(pow(255, 0)), pow(255, -1)}, []*big.Int{neg(pow(255, 1)), pow(255, 0)}},
+	} {
+		for _, value := range test.valid {
+			ser := NewSerializer()
+			test.serialize(ser, value)
+			require.NoError(t, ser.Error(), "%s %s", name, value)
+		}
+		for _, value := range test.invalid {
+			ser := NewSerializer()
+			test.serialize(ser, value)
+			require.ErrorContains(t, ser.Error(), "out of range", "%s %s", name, value)
+		}
+	}
+}

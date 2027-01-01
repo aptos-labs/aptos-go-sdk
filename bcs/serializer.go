@@ -65,6 +65,10 @@ func serializeUInt[T uint16 | uint32 | uint64](ser *Serializer, size uint, v T, 
 }
 
 func (ser *Serializer) serializeUBigInt(size uint, v *big.Int) {
+	if v.Sign() < 0 || v.BitLen() > int(size*8) {
+		ser.SetError(fmt.Errorf("value out of range for u%d: %s", size*8, v))
+		return
+	}
 	ub := make([]byte, size)
 	v.FillBytes(ub)
 	// Reverse, since big.Int outputs bytes in BigEndian
@@ -108,7 +112,20 @@ func serializeInt[T int16 | int32 | int64](ser *Serializer, size uint, v T, seri
 	ser.out.Write(ub)
 }
 
+// fitsSigned tells if the value fits in a two's complement integer of the given number of bits
+func fitsSigned(v *big.Int, bits uint) bool {
+	if v.Sign() < 0 {
+		// -2^(bits-1) is the only value of that bit length that fits
+		v = new(big.Int).Not(v)
+	}
+	return v.BitLen() < int(bits)
+}
+
 func (ser *Serializer) serializeIBigInt(size uint, v *big.Int) {
+	if !fitsSigned(v, size*8) {
+		ser.SetError(fmt.Errorf("value out of range for i%d: %s", size*8, v))
+		return
+	}
 	// For signed big integers, we need to handle two's complement
 	toSerialize := new(big.Int).Set(v)
 	if v.Sign() < 0 {

@@ -30,6 +30,7 @@ func uleb128ToInt(length uint32) (int, error) {
 type Deserializer struct {
 	source []byte // Underlying data to parse
 	pos    int    // Current position in the buffer
+	depth  int    // Current nesting of recursive types, see EnterNested
 	err    error  // Any error that has happened so far
 }
 
@@ -59,6 +60,27 @@ func Deserialize(dest Unmarshaler, bytes []byte) error {
 		return fmt.Errorf("deserialize failed: remaining %d byte(s)", des.Remaining())
 	}
 	return nil
+}
+
+// EnterNested records that a recursive type is being deserialized. It returns false and sets an error if the nesting
+// would exceed limit, or if an error was already set; the caller must then return without calling [Deserializer.LeaveNested].
+//
+// Recursive types need this because running out of stack is fatal in Go.
+func (des *Deserializer) EnterNested(limit int) bool {
+	if des.err != nil {
+		return false
+	}
+	if des.depth >= limit {
+		des.SetError(fmt.Errorf("nesting exceeds the maximum depth of %d", limit))
+		return false
+	}
+	des.depth++
+	return true
+}
+
+// LeaveNested undoes a successful [Deserializer.EnterNested].
+func (des *Deserializer) LeaveNested() {
+	des.depth--
 }
 
 // Error If there has been any error, return it

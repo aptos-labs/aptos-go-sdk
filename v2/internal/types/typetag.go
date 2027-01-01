@@ -25,12 +25,13 @@ const (
 	TypeTagU16       TypeTagVariant = 8
 	TypeTagU32       TypeTagVariant = 9
 	TypeTagU256      TypeTagVariant = 10
-	TypeTagI8        TypeTagVariant = 11
-	TypeTagI16       TypeTagVariant = 12
-	TypeTagI32       TypeTagVariant = 13
-	TypeTagI64       TypeTagVariant = 14
-	TypeTagI128      TypeTagVariant = 15
-	TypeTagI256      TypeTagVariant = 16
+	TypeTagFunction  TypeTagVariant = 11 // Function (closure) types; not supported by this SDK, decoding one is an error
+	TypeTagI8        TypeTagVariant = 12
+	TypeTagI16       TypeTagVariant = 13
+	TypeTagI32       TypeTagVariant = 14
+	TypeTagI64       TypeTagVariant = 15
+	TypeTagI128      TypeTagVariant = 16
+	TypeTagI256      TypeTagVariant = 17
 	TypeTagGeneric   TypeTagVariant = 254
 	TypeTagReference TypeTagVariant = 255
 )
@@ -65,6 +66,11 @@ func (tt *TypeTag) MarshalBCS(ser *bcs.Serializer) {
 
 // UnmarshalBCS deserializes the TypeTag from BCS.
 func (tt *TypeTag) UnmarshalBCS(des *bcs.Deserializer) {
+	if !des.EnterNested(maxTypeTagDepth) {
+		return
+	}
+	defer des.LeaveNested()
+
 	variant := TypeTagVariant(des.Uleb128())
 	switch variant {
 	case TypeTagBool:
@@ -101,6 +107,9 @@ func (tt *TypeTag) UnmarshalBCS(des *bcs.Deserializer) {
 		tt.Value = &VectorTag{}
 	case TypeTagStruct:
 		tt.Value = &StructTag{}
+	case TypeTagFunction:
+		des.SetError(errors.New("unsupported TypeTag variant 11: function types are not supported"))
+		return
 	default:
 		des.SetError(fmt.Errorf("unknown TypeTag variant: %d", variant))
 		return
@@ -377,6 +386,9 @@ func ParseTypeTag(inputStr string) (*TypeTag, error) {
 
 		switch r {
 		case '<':
+			if currentStr == "" || len(innerTypes) > 0 {
+				return nil, errors.New("unexpected '<'")
+			}
 			saved = append(saved, parseInfo{
 				expectedTypes: expectedTypes,
 				types:         curTypes,
@@ -425,31 +437,22 @@ func ParseTypeTag(inputStr string) (*TypeTag, error) {
 			curTypes = append(curTypes, *newType)
 			currentStr = ""
 			expectedTypes++
-		case ' ':
-			parsedTypeTag := false
-			if currentStr != "" {
-				newType, err := parseTypeTagInner(currentStr, innerTypes)
-				if err != nil {
-					return nil, err
-				}
-				innerTypes = make([]TypeTag, 0)
-				curTypes = append(curTypes, *newType)
-				currentStr = ""
-				parsedTypeTag = true
-			}
-
-			for cur < len(inputRunes) && inputRunes[cur] == ' ' {
+		case ' ', '\t', '\n', '\r':
+			// Whitespace is allowed around a type, but it must not split one
+			for cur < len(inputRunes) && isTypeTagSpace(inputRunes[cur]) {
 				cur++
 			}
 
-			if cur < len(inputRunes) && parsedTypeTag {
-				nextChar := inputRunes[cur]
-				if nextChar != ',' && nextChar != '>' {
-					return nil, errors.New("unexpected character after type")
-				}
+			if cur < len(inputRunes) && currentStr != "" && inputRunes[cur] != ',' && inputRunes[cur] != '>' {
+				return nil, errors.New("unexpected character after whitespace in type")
 			}
+
+			// Skip over incrementing, we already did it above
 			continue
 		default:
+			if len(innerTypes) > 0 {
+				return nil, fmt.Errorf("unexpected character %q after '>'", r)
+			}
 			currentStr += string(r)
 		}
 		cur++
@@ -459,23 +462,24 @@ func ParseTypeTag(inputStr string) (*TypeTag, error) {
 		return nil, errors.New("missing '>'")
 	}
 
-	switch len(curTypes) {
-	case 0:
-		return parseTypeTagInner(currentStr, innerTypes)
-	case 1:
-		if currentStr == "" {
-			return &curTypes[0], nil
-		}
-		return nil, errors.New("unexpected ','")
-	default:
-		return nil, errors.New("unexpected whitespace")
-	}
+	return parseTypeTagInner(currentStr, innerTypes)
 }
+
+// maxTypeTagDepth bounds how deeply type tags may nest when decoding BCS. It is far above what the chain accepts, and
+// keeps hostile input from exhausting the goroutine stack, which Go cannot recover from.
+const maxTypeTagDepth = 128
+
+// moveIdentifierRegex matches a Move identifier, e.g. a module or struct name.
+var moveIdentifierRegex = regexp.MustCompile("^[a-zA-Z_][a-zA-Z0-9_]*$")
 
 type parseInfo struct {
 	expectedTypes int
 	types         []TypeTag
 	str           string
+}
+
+func isTypeTagSpace(r rune) bool {
+	return r == ' ' || r == '\t' || r == '\n' || r == '\r'
 }
 
 func parseTypeTagInner(input string, types []TypeTag) (*TypeTag, error) {
@@ -576,6 +580,9 @@ func parseTypeTagInner(input string, types []TypeTag) (*TypeTag, error) {
 
 	// Check for generic
 	if strings.HasPrefix(str, "T") {
+		if len(types) > 0 {
+			return nil, errors.New("invalid type tag, generic parameter with type arguments")
+		}
 		num, err := strconv.ParseUint(strings.TrimPrefix(str, "T"), 10, 8)
 		if err != nil {
 			return nil, err
@@ -595,12 +602,12 @@ func parseTypeTagInner(input string, types []TypeTag) (*TypeTag, error) {
 	}
 
 	module := parts[1]
-	if matched, _ := regexp.MatchString("^[a-zA-Z_0-9]+$", module); !matched {
+	if !moveIdentifierRegex.MatchString(module) {
 		return nil, fmt.Errorf("invalid module name: %s", module)
 	}
 
 	name := parts[2]
-	if matched, _ := regexp.MatchString("^[a-zA-Z_0-9]+$", name); !matched {
+	if !moveIdentifierRegex.MatchString(name) {
 		return nil, fmt.Errorf("invalid struct name: %s", name)
 	}
 

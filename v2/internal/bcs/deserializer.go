@@ -30,6 +30,7 @@ func boundedCapacity(declared, remaining int) int {
 type Deserializer struct {
 	source []byte
 	pos    int
+	depth  int // nesting of recursive types, see EnterNested
 	err    error
 }
 
@@ -39,6 +40,27 @@ func NewDeserializer(data []byte) *Deserializer {
 		source: data,
 		pos:    0,
 	}
+}
+
+// EnterNested records that a recursive type is being deserialized. It returns false and sets an error if the nesting
+// would exceed limit, or if an error was already set; the caller must then return without calling [Deserializer.LeaveNested].
+//
+// Recursive types need this because running out of stack is fatal in Go.
+func (des *Deserializer) EnterNested(limit int) bool {
+	if des.err != nil {
+		return false
+	}
+	if des.depth >= limit {
+		des.SetError(fmt.Errorf("nesting exceeds the maximum depth of %d", limit))
+		return false
+	}
+	des.depth++
+	return true
+}
+
+// LeaveNested undoes a successful [Deserializer.EnterNested].
+func (des *Deserializer) LeaveNested() {
+	des.depth--
 }
 
 // Error returns any error that occurred during deserialization.

@@ -1,6 +1,7 @@
 package aptos
 
 import (
+	"bytes"
 	"testing"
 
 	"github.com/aptos-labs/aptos-go-sdk/bcs"
@@ -286,5 +287,76 @@ func TestGenericTag_GetType_String(t *testing.T) {
 			assert.Equal(t, tc.wantType, g.GetType())
 			assert.Equal(t, tc.wantString, g.String())
 		})
+	}
+}
+
+// Indexes match the TypeTag enum of the node (Function = 11, I8..I256 = 12..17).
+func TestTypeTag_SignedIntegerVariants(t *testing.T) {
+	t.Parallel()
+	for str, variant := range map[string]byte{"u256": 10, "i8": 12, "i16": 13, "i32": 14, "i64": 15, "i128": 16, "i256": 17} {
+		tag, err := ParseTypeTag(str)
+		require.NoError(t, err)
+		encoded, err := bcs.Serialize(tag)
+		require.NoError(t, err)
+		assert.Equal(t, []byte{variant}, encoded, str)
+
+		var decoded TypeTag
+		require.NoError(t, bcs.Deserialize(&decoded, encoded))
+		assert.Equal(t, str, decoded.String())
+	}
+}
+
+func TestTypeTag_FunctionVariantIsAnError(t *testing.T) {
+	t.Parallel()
+	for _, data := range [][]byte{{11}, {11, 0, 0, 0}, {6, 11}} {
+		var tag TypeTag
+		require.ErrorContains(t, bcs.Deserialize(&tag, data), "function types are not supported")
+	}
+}
+
+func TestTypeTag_DepthLimit(t *testing.T) {
+	t.Parallel()
+	nested := func(depth int) []byte { return append(bytes.Repeat([]byte{6}, depth-1), 1) }
+
+	var tag TypeTag
+	require.NoError(t, bcs.Deserialize(&tag, nested(maxTypeTagDepth)))
+	require.ErrorContains(t, bcs.Deserialize(&tag, nested(maxTypeTagDepth+1)), "maximum depth")
+	// Previously a fatal stack overflow
+	require.ErrorContains(t, bcs.Deserialize(&tag, nested(32<<20)), "maximum depth")
+
+	// Siblings don't count towards the depth
+	siblings := append(make([]byte, 31), 1, 1, 'm', 1, 'N', 0x80|72, 1)
+	siblings = append([]byte{7}, append(siblings, bytes.Repeat([]byte{1}, 200)...)...)
+	require.NoError(t, bcs.Deserialize(&tag, siblings))
+}
+
+func TestParseTypeTag_Malformed(t *testing.T) {
+	t.Parallel()
+	for _, str := range []string{
+		"", " ", "u8>", "vector<u8", "vector<u8>>", "vector<>", "vector<u8,>", "vector<,u8>", "vector<u8><u64>",
+		"<u8>", "vector<<u8>>", "vector<u8>x", "u8 u8", "vector <u8>", "vector<u8 u8>", "T0<u8>", "T0 x",
+		"0x1::a::B<u8>C", "0x1::a::B::C", "0x1::a::b-c", "0x1::a::1B", "0x1::1a::B", "0x1::a", "0x1::a::B C",
+	} {
+		_, err := ParseTypeTag(str)
+		require.Error(t, err, "%q", str)
+	}
+}
+
+func TestParseTypeTag_Whitespace(t *testing.T) {
+	t.Parallel()
+	for str, expected := range map[string]string{
+		"u8 ":                                 "u8",
+		" u8":                                 "u8",
+		"\tu8\n":                              "u8",
+		"vector<u8> ":                         "vector<u8>",
+		"vector< u8 >":                        "vector<u8>",
+		"vector< vector<u8> >":                "vector<vector<u8>>",
+		"0x1::a::B<u8 , vector< u64 > ,\tT0>": "0x1::a::B<u8,vector<u64>,T0>",
+	} {
+		tag, err := ParseTypeTag(str)
+		require.NoError(t, err, "%q", str)
+		expectedTag, err := ParseTypeTag(expected)
+		require.NoError(t, err)
+		assert.Equal(t, expectedTag, tag, "%q", str)
 	}
 }
