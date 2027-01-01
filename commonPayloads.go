@@ -51,7 +51,8 @@ func FungibleAssetPrimaryStoreTransferPayload(faMetadataAddress *AccountAddress,
 // FungibleAssetTransferPayload builds an EntryFunction payload to transfer between two fungible asset stores
 //
 // Args:
-//   - faMetadataAddress is the [AccountAddress] of the metadata for the fungible asset
+//   - faMetadataAddress is the [AccountAddress] of the metadata for the fungible asset. It is only checked for nil: the
+//     stores already determine the asset, so 0x1::fungible_asset::transfer does not take it
 //   - source is the store [AccountAddress] to transfer from
 //   - dest is the destination [AccountAddress]
 //   - amount is the amount of coins to transfer
@@ -78,7 +79,6 @@ func FungibleAssetTransferPayload(faMetadataAddress *AccountAddress, source Acco
 		Function: "transfer",
 		ArgTypes: []TypeTag{typeTag},
 		Args: [][]byte{
-			faMetadataAddress[:],
 			source[:],
 			dest[:],
 			amountBytes,

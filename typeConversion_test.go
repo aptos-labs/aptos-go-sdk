@@ -1,9 +1,11 @@
 package aptos
 
 import (
+	"encoding/hex"
 	"math/big"
 	"testing"
 
+	"github.com/aptos-labs/aptos-go-sdk/api"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -1852,5 +1854,93 @@ func TestConvertToI256(t *testing.T) {
 				t.Errorf("ConvertToI256() = %v, want %v", got, tt.want)
 			}
 		})
+	}
+}
+
+func TestConvertToUint_BigIntRange(t *testing.T) {
+	t.Parallel()
+	for bits, convert := range map[uint]func(any) (uint64, error){
+		8:  func(arg any) (uint64, error) { v, err := ConvertToU8(arg); return uint64(v), err },
+		16: func(arg any) (uint64, error) { v, err := ConvertToU16(arg); return uint64(v), err },
+		32: func(arg any) (uint64, error) { v, err := ConvertToU32(arg); return uint64(v), err },
+		64: ConvertToU64,
+	} {
+		limit := new(big.Int).Lsh(big.NewInt(1), bits)
+		maximum := new(big.Int).Sub(limit, big.NewInt(1))
+		value, err := convert(maximum)
+		require.NoError(t, err)
+		assert.Equal(t, maximum.Uint64(), value)
+		_, err = convert(*maximum)
+		require.NoError(t, err)
+
+		beyondU64 := new(big.Int).Add(new(big.Int).Lsh(big.NewInt(1), 64), big.NewInt(5))
+		for _, invalid := range []*big.Int{limit, beyondU64, big.NewInt(-5)} {
+			_, err = convert(invalid)
+			require.ErrorContains(t, err, "out of range", "u%d %s", bits, invalid)
+			_, err = convert(*invalid)
+			require.ErrorContains(t, err, "out of range", "u%d %s", bits, invalid)
+		}
+	}
+}
+
+func TestEntryFunctionFromAbi_Generics(t *testing.T) {
+	t.Parallel()
+	convert := func(params []string, typeArgs []any, args ...any) ([][]byte, error) {
+		function := &api.MoveFunction{Name: "f", IsEntry: true, Params: params}
+		for range typeArgs {
+			function.GenericTypeParams = append(function.GenericTypeParams, &api.GenericTypeParam{})
+		}
+		entryFunction, err := EntryFunctionFromAbi(function, AccountOne, "m", "f", typeArgs, args)
+		if err != nil {
+			return nil, err
+		}
+		return entryFunction.Args, nil
+	}
+
+	// This used to overflow the stack
+	args, err := convert([]string{"&signer", "T0"}, []any{"u64"}, uint64(5))
+	require.NoError(t, err)
+	assert.Equal(t, [][]byte{{5, 0, 0, 0, 0, 0, 0, 0}}, args)
+
+	// This used the type of the parameter, rather than of the type argument
+	args, err = convert([]string{"&signer", "address", "T1", "vector<T0>"}, []any{"u8", "u16"}, AccountOne, uint16(5), []any{uint8(1)})
+	require.NoError(t, err)
+	assert.Equal(t, [][]byte{AccountOne[:], {5, 0}, {1, 1}}, args)
+
+	// A type argument must be a concrete type
+	for _, typeArg := range []string{"T0", "vector<T0>"} {
+		_, err = convert([]string{"T0"}, []any{typeArg}, []any{uint8(1)})
+		require.Error(t, err)
+	}
+}
+
+func TestConvertArg_CompatibilityOption(t *testing.T) {
+	t.Parallel()
+	address := AccountThree.StringLong()[2:]
+	for _, tt := range []struct{ typeTag, arg, expected string }{
+		{"address", "01" + address, "01" + address},
+		{"0x1::object::Object<0x1::m::N>", "01" + address, "01" + address},
+		{"vector<address>", "0102" + address + address, "0102" + address + address},
+		{"0x1::option::Option<u8>", "0100", "0100"},
+		{"0x1::option::Option<u8>", "010105", "010105"},
+		{"u64", "00", "00"},
+		// Malformed
+		{"u64", "01", ""},
+		{"u64", "", ""},
+		{"u64", "0000", ""},
+		{"u8", "010101", ""},
+		{"u8", "0201", ""},
+		{"vector<u64>", "01ffffffff0f", ""},
+		{"0x1::string::String", "010568", ""},
+	} {
+		typeTag, err := ParseTypeTag("0x1::option::Option<" + tt.typeTag + ">")
+		require.NoError(t, err)
+		actual, err := ConvertArg(*typeTag, "0x"+tt.arg, nil, CompatibilityMode(true))
+		if tt.expected == "" {
+			require.Error(t, err, "%s %s", tt.typeTag, tt.arg)
+			continue
+		}
+		require.NoError(t, err, "%s %s", tt.typeTag, tt.arg)
+		assert.Equal(t, tt.expected, hex.EncodeToString(actual), "%s %s", tt.typeTag, tt.arg)
 	}
 }

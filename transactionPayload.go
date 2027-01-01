@@ -145,11 +145,9 @@ func (sf *EntryFunction) UnmarshalBCS(des *bcs.Deserializer) {
 	sf.Module.UnmarshalBCS(des)
 	sf.Function = des.ReadString()
 	sf.ArgTypes = bcs.DeserializeSequence[TypeTag](des)
-	alen := des.Uleb128()
-	sf.Args = make([][]byte, alen)
-	for i := range alen {
-		sf.Args[i] = des.ReadBytes()
-	}
+	sf.Args = bcs.DeserializeSequenceWithFunction(des, func(des *bcs.Deserializer, out *[]byte) {
+		*out = des.ReadBytes()
+	})
 }
 
 // endregion

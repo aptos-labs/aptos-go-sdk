@@ -86,7 +86,10 @@ func (ic *IndexerClient) GetProcessorStatus(processorName string) (uint64, error
 		return 0, err
 	}
 
-	return q.ProcessorStatus[0].LastSuccessVersion, err
+	if len(q.ProcessorStatus) == 0 {
+		return 0, fmt.Errorf("no status found for indexer processor %q", processorName)
+	}
+	return q.ProcessorStatus[0].LastSuccessVersion, nil
 }
 
 // WaitOnIndexer waits for the indexer processorName specified to catch up to the requestedVersion

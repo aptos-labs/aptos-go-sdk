@@ -341,6 +341,9 @@ func (client *FungibleAssetClient) view(payload *ViewPayload, ledgerVersion ...u
 	if err != nil {
 		return nil, err
 	}
+	if len(vals) == 0 {
+		return nil, errors.New("view function returned no values")
+	}
 
 	return vals[0], nil
 }

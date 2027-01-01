@@ -7,9 +7,15 @@ adheres to the format set out by [Keep a Changelog](https://keepachangelog.com/e
 
 - [`Breaking`] [`Fix`] Correct the BCS variants of the signed integer `TypeTag`s to match the chain: `i8`, `i16`, `i32`, `i64`, `i128`, and `i256` are now 12 to 17 instead of 11 to 16, so e.g. `i64` was read as `i32` on-chain. 11 is the function type, which is not supported: decoding it is an error
 - [`Breaking`] [`Security`] `crypto.Secp256k1PrivateKey.FromBytes` / `FromHex` reject zero and values of at least the curve order, which were silently reduced to another (or the zero) key
+- [`Breaking`] [`Fix`] Integers that are out of range for their type are now an error, instead of wrapping around or panicking: negative or oversized `big.Int`s in `ConvertToU8` / `U16` / `U32` / `U64` (`-5` was encoded as `5`), and in BCS `U128` / `U256` / `I128` / `I256`
 - [`Fix`] MultiEd25519 signed transactions no longer have a duplicate variant byte, which made them invalid
 - [`Breaking`] [`Security`] `crypto.MultiEd25519PublicKey` and `MultiEd25519Signature` reject input of a wrong size (previously a panic) and thresholds that are 0 or above the number of keys
+- [`Security`] Decoding a 42 byte `EntryFunction` with a huge argument count no longer crashes the process, and neither do deeply nested `TypeTag`s (limited to a depth of 128)
 - [`Fix`] `ParseTypeTag` no longer panics on trailing whitespace, accepts whitespace around type arguments, and rejects malformed input such as `vector<u8><u64>`, `0x1::a::B<u8>C`, and identifiers that start with a digit
+- [`Fix`] `ScriptArgument` with a wrong value or unknown variant, and `IndexerClient.GetProcessorStatus` for an unknown processor return an error instead of panicking or being ignored
+- [`Fix`] `FungibleAssetTransferPayload` and `FungibleAssetClient.Transfer` no longer pass the metadata address, which `0x1::fungible_asset::transfer` does not take
+- [`Fix`] `EntryFunctionFromAbi` / `EntryFunctionWithArgs` use the type arguments for generic parameters, instead of the types of the other parameters (or overflowing the stack)
+- [`Fix`] `CompatibilityMode` encodes `Option<address>`, `Option<Object<T>>`, and nested options correctly, and rejects truncated or trailing bytes
 
 # v1.16.0 (12/29/2026)
 

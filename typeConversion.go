@@ -97,7 +97,7 @@ func EntryFunctionFromAbi(abi any, moduleAddress AccountAddress, moduleName stri
 
 	convertedArgs := make([][]byte, len(args))
 	for i, arg := range args {
-		b, err := ConvertArg(argTypes[i], arg, argTypes, options...)
+		b, err := ConvertArg(argTypes[i], arg, convertedTypeArgs, options...)
 		if err != nil {
 			return nil, err
 		}
@@ -131,6 +131,14 @@ func ConvertTypeTag(typeArg any) (*TypeTag, error) {
 	}
 }
 
+// bigIntToUint converts a [big.Int] to an unsigned integer of the given bit size, rejecting negative and oversized values
+func bigIntToUint[T uint8 | uint16 | uint32 | uint64](value *big.Int, bits int) (T, error) {
+	if value.Sign() < 0 || value.BitLen() > bits {
+		return 0, fmt.Errorf("value out of range for uint%d: %s", bits, value)
+	}
+	return T(value.Uint64()), nil
+}
+
 func ConvertToU8(arg any) (uint8, error) {
 	switch arg := arg.(type) {
 	case int:
@@ -140,12 +148,12 @@ func ConvertToU8(arg any) (uint8, error) {
 	case uint8:
 		return arg, nil
 	case big.Int:
-		return util.UintToU8(uint(arg.Uint64()))
+		return bigIntToUint[uint8](&arg, 8)
 	case *big.Int:
 		if arg == nil {
 			return 0, errors.New("cannot convert to uint8, input is nil")
 		}
-		return util.UintToU8(uint(arg.Uint64()))
+		return bigIntToUint[uint8](arg, 8)
 	case string:
 		// Convert the number
 		u64, err := strconv.ParseUint(arg, 10, 8)
@@ -167,12 +175,12 @@ func ConvertToU16(arg any) (uint16, error) {
 	case uint16:
 		return arg, nil
 	case big.Int:
-		return util.UintToU16(uint(arg.Uint64()))
+		return bigIntToUint[uint16](&arg, 16)
 	case *big.Int:
 		if arg == nil {
 			return 0, errors.New("cannot convert to uint16, input is nil")
 		}
-		return util.UintToU16(uint(arg.Uint64()))
+		return bigIntToUint[uint16](arg, 16)
 	case string:
 		// Convert the number
 		u64, err := strconv.ParseUint(arg, 10, 16)
@@ -194,12 +202,12 @@ func ConvertToU32(arg any) (uint32, error) {
 	case uint32:
 		return arg, nil
 	case big.Int:
-		return util.UintToU32(uint(arg.Uint64()))
+		return bigIntToUint[uint32](&arg, 32)
 	case *big.Int:
 		if arg == nil {
 			return 0, errors.New("cannot convert to uint32, input is nil")
 		}
-		return util.UintToU32(uint(arg.Uint64()))
+		return bigIntToUint[uint32](arg, 32)
 	case string:
 		// Convert the number
 		u64, err := strconv.ParseUint(arg, 10, 32)
@@ -221,12 +229,12 @@ func ConvertToU64(arg any) (uint64, error) {
 	case uint64:
 		return arg, nil
 	case big.Int:
-		return arg.Uint64(), nil
+		return bigIntToUint[uint64](&arg, 64)
 	case *big.Int:
 		if arg == nil {
 			return 0, errors.New("cannot convert to uint64, input is nil")
 		}
-		return arg.Uint64(), nil
+		return bigIntToUint[uint64](arg, 64)
 	case string:
 		return strconv.ParseUint(arg, 10, 64)
 	default:
@@ -617,8 +625,8 @@ func ConvertToVector(vectorTag VectorTag, arg any, generics []TypeTag, options .
 		if innerType.Num >= uint64(len(generics)) {
 			return nil, errors.New("generic number out of bounds")
 		}
-		genericType := generics[innerType.Num]
-		return convertToVectorInner(VectorTag{TypeParam: genericType}, arg, generics, options...)
+		// Type arguments are concrete, so they can't refer to generics themselves
+		return convertToVectorInner(VectorTag{TypeParam: generics[innerType.Num]}, arg, nil, options...)
 	case *ReferenceTag:
 		return convertToVectorInner(VectorTag{TypeParam: innerType.TypeParam}, arg, generics, options...)
 	default:
@@ -724,8 +732,8 @@ func ConvertArg(typeArg TypeTag, arg any, generics []TypeTag, options ...any) ([
 			return nil, errors.New("generic number out of bounds")
 		}
 
-		tag := generics[genericNum]
-		return ConvertArg(tag, arg, generics, options...)
+		// Type arguments are concrete, so they can't refer to generics themselves
+		return ConvertArg(generics[genericNum], arg, nil, options...)
 	case *ReferenceTag:
 		// Convert based on inner type
 		return ConvertArg(innerType.TypeParam, arg, generics, options...)
@@ -802,7 +810,7 @@ func convertCompatibilitySerializedType(typeParam TypeTag, arg *bcs.Deserializer
 	case *BoolTag:
 		return bcs.SerializeBool(arg.Bool())
 	case *AddressTag:
-		return bcs.SerializeBytes(arg.ReadFixedBytes(32))
+		return arg.ReadFixedBytes(32), nil
 	case *SignerTag:
 		return nil, errors.New("signer is not supported")
 	case *GenericTag:
@@ -810,8 +818,8 @@ func convertCompatibilitySerializedType(typeParam TypeTag, arg *bcs.Deserializer
 		if genericNum >= uint64(len(generics)) {
 			return nil, errors.New("generic number out of bounds")
 		}
-		genericType := generics[genericNum]
-		return convertCompatibilitySerializedType(genericType, arg, generics)
+		// Type arguments are concrete, so they can't refer to generics themselves
+		return convertCompatibilitySerializedType(generics[genericNum], arg, nil)
 	case *ReferenceTag:
 		return convertCompatibilitySerializedType(innerType.TypeParam, arg, generics)
 	case *VectorTag:
@@ -824,6 +832,9 @@ func convertCompatibilitySerializedType(typeParam TypeTag, arg *bcs.Deserializer
 			b, err := convertCompatibilitySerializedType(innerType.TypeParam, arg, generics)
 			if err != nil {
 				return nil, err
+			}
+			if arg.Error() != nil {
+				return nil, arg.Error()
 			}
 			buffer = append(buffer, b...)
 		}
@@ -844,13 +855,13 @@ func convertCompatibilitySerializedType(typeParam TypeTag, arg *bcs.Deserializer
 			case "object":
 				if innerType.Name == "Object" {
 					// Treat as 32-byte address-like
-					return bcs.SerializeBytes(arg.ReadFixedBytes(32))
+					return arg.ReadFixedBytes(32), nil
 				} else {
 					return nil, errors.New("unknown object type")
 				}
 			case "option":
-				if innerType.Name == "Option" {
-					return convertCompatibilitySerializedType(innerType.TypeParams[0], arg, generics)
+				if innerType.Name == "Option" && len(innerType.TypeParams) == 1 {
+					return convertCompatibilityOption(innerType.TypeParams[0], arg, generics)
 				} else {
 					return nil, errors.New("unknown option type")
 				}
@@ -862,6 +873,22 @@ func convertCompatibilitySerializedType(typeParam TypeTag, arg *bcs.Deserializer
 		}
 	default:
 		return nil, errors.New("unknown type")
+	}
+}
+
+// convertCompatibilityOption reads a BCS encoded option. The caller must check the error of the deserializer.
+func convertCompatibilityOption(typeParam TypeTag, arg *bcs.Deserializer, generics []TypeTag) ([]byte, error) {
+	switch length := arg.Uleb128(); length {
+	case 0:
+		return []byte{0}, nil
+	case 1:
+		value, err := convertCompatibilitySerializedType(typeParam, arg, generics)
+		if err != nil {
+			return nil, err
+		}
+		return append([]byte{1}, value...), nil
+	default:
+		return nil, fmt.Errorf("invalid serialized option: expected 0 or 1 values, got %d", length)
 	}
 }
 
@@ -887,19 +914,17 @@ func ConvertToOption(typeParam TypeTag, arg any, generics []TypeTag, options ...
 				return nil, err
 			}
 			des := bcs.NewDeserializer(bytes)
-			length := des.Uleb128()
-			if length == 0 {
-				return bcs.SerializeU8(0)
-			} else {
-				buffer, err := convertCompatibilitySerializedType(typeParam, des, generics)
-				if err != nil {
-					return nil, err
-				}
-				b := make([]byte, len(buffer)+1)
-				b[0] = 1
-				copy(b[1:], buffer)
-				return b, nil
+			buffer, err := convertCompatibilityOption(typeParam, des, generics)
+			if err != nil {
+				return nil, err
 			}
+			if des.Error() != nil {
+				return nil, fmt.Errorf("invalid serialized option: %w", des.Error())
+			}
+			if des.Remaining() > 0 {
+				return nil, fmt.Errorf("invalid serialized option: %d unexpected trailing byte(s)", des.Remaining())
+			}
+			return buffer, nil
 		}
 	}
 

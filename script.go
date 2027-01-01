@@ -1,6 +1,7 @@
 package aptos
 
 import (
+	"errors"
 	"fmt"
 	"math/big"
 
@@ -79,62 +80,78 @@ func (sa *ScriptArgument) MarshalBCS(ser *bcs.Serializer) {
 		value, ok := sa.Value.(uint8)
 		if !ok {
 			ser.SetError(fmt.Errorf("invalid input type (%T) for ScriptArgumentU8, must be uint8", sa.Value))
+			return
 		}
 		ser.U8(value)
 	case ScriptArgumentU16:
 		value, ok := sa.Value.(uint16)
 		if !ok {
 			ser.SetError(fmt.Errorf("invalid input type (%T) for ScriptArgumentU16, must be uint16", sa.Value))
+			return
 		}
 		ser.U16(value)
 	case ScriptArgumentU32:
 		value, ok := sa.Value.(uint32)
 		if !ok {
 			ser.SetError(fmt.Errorf("invalid input type (%T) for ScriptArgumentU32, must be uint32", sa.Value))
+			return
 		}
 		ser.U32(value)
 	case ScriptArgumentU64:
 		value, ok := sa.Value.(uint64)
 		if !ok {
 			ser.SetError(fmt.Errorf("invalid input type (%T) for ScriptArgumentU64, must be uint64", sa.Value))
+			return
 		}
 		ser.U64(value)
 	case ScriptArgumentU128:
 		value, ok := sa.Value.(big.Int)
 		if !ok {
 			ser.SetError(fmt.Errorf("invalid input type (%T) for ScriptArgument128, must be big.Int", sa.Value))
+			return
 		}
 		ser.U128(value)
 	case ScriptArgumentU256:
 		value, ok := sa.Value.(big.Int)
 		if !ok {
 			ser.SetError(fmt.Errorf("invalid input type (%T) for ScriptArgument256, must be big.Int", sa.Value))
+			return
 		}
 		ser.U256(value)
 	case ScriptArgumentAddress:
 		addr, ok := sa.Value.(AccountAddress)
 		if !ok {
 			ser.SetError(fmt.Errorf("invalid input type (%T) for ScriptArgumentAddress, must be AccountAddress", sa.Value))
+			return
 		}
 		ser.Struct(&addr)
 	case ScriptArgumentU8Vector:
 		bytes, ok := sa.Value.([]byte)
 		if !ok {
 			ser.SetError(fmt.Errorf("invalid input type (%T) for ScriptArgumentU8Vector, must be []byte", sa.Value))
+			return
 		}
 		ser.WriteBytes(bytes)
 	case ScriptArgumentBool:
 		value, ok := sa.Value.(bool)
 		if !ok {
 			ser.SetError(fmt.Errorf("invalid input type (%T) for ScriptArgumentBool, must be bool", sa.Value))
+			return
 		}
 		ser.Bool(value)
 	case ScriptArgumentSerialized:
 		value, ok := sa.Value.(*bcs.Serialized)
 		if !ok {
 			ser.SetError(fmt.Errorf("invalid input type (%T) for ScriptArgumentSerialized, must be *bcs.Serialized", sa.Value))
+			return
+		}
+		if value == nil {
+			ser.SetError(errors.New("nil value for ScriptArgumentSerialized"))
+			return
 		}
 		ser.Serialized(*value)
+	default:
+		ser.SetError(fmt.Errorf("unknown script argument variant %d", sa.Variant))
 	}
 }
 
@@ -163,6 +180,8 @@ func (sa *ScriptArgument) UnmarshalBCS(des *bcs.Deserializer) {
 		sa.Value = des.Bool()
 	case ScriptArgumentSerialized:
 		sa.Value = des.Serialized()
+	default:
+		des.SetError(fmt.Errorf("unknown script argument variant %d", sa.Variant))
 	}
 }
 
