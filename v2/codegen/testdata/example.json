@@ -1,0 +1,258 @@
+{
+  "address": "0xcafe",
+  "name": "example",
+  "friends": [],
+  "exposed_functions": [
+    {
+      "name": "transfer",
+      "visibility": "public",
+      "is_entry": true,
+      "is_view": false,
+      "generic_type_params": [],
+      "params": [
+        "&signer",
+        "address",
+        "u64"
+      ],
+      "return": []
+    },
+    {
+      "name": "no_params",
+      "visibility": "public",
+      "is_entry": true,
+      "is_view": false,
+      "generic_type_params": [],
+      "params": [
+        "&signer"
+      ],
+      "return": []
+    },
+    {
+      "name": "generic",
+      "visibility": "public",
+      "is_entry": true,
+      "is_view": false,
+      "generic_type_params": [
+        {
+          "constraints": []
+        },
+        {
+          "constraints": []
+        }
+      ],
+      "params": [
+        "&signer",
+        "T0",
+        "0x1::option::Option<T1>"
+      ],
+      "return": []
+    },
+    {
+      "name": "integers",
+      "visibility": "public",
+      "is_entry": true,
+      "is_view": false,
+      "generic_type_params": [],
+      "params": [
+        "u8",
+        "u16",
+        "u32",
+        "u64",
+        "u128",
+        "u256",
+        "i8",
+        "i16",
+        "i32",
+        "i64",
+        "i128",
+        "i256"
+      ],
+      "return": []
+    },
+    {
+      "name": "others",
+      "visibility": "public",
+      "is_entry": true,
+      "is_view": false,
+      "generic_type_params": [],
+      "params": [
+        "bool",
+        "0x1::string::String",
+        "vector<u8>",
+        "0x1::object::Object<0x1::fungible_asset::Metadata>"
+      ],
+      "return": []
+    },
+    {
+      "name": "vectors",
+      "visibility": "public",
+      "is_entry": true,
+      "is_view": false,
+      "generic_type_params": [],
+      "params": [
+        "vector<u64>",
+        "vector<u128>",
+        "vector<0x1::string::String>",
+        "vector<vector<u8>>",
+        "vector<vector<u256>>"
+      ],
+      "return": []
+    },
+    {
+      "name": "options",
+      "visibility": "public",
+      "is_entry": true,
+      "is_view": false,
+      "generic_type_params": [],
+      "params": [
+        "0x1::option::Option<address>",
+        "0x1::option::Option<u128>",
+        "0x1::option::Option<vector<u64>>",
+        "vector<0x1::option::Option<u64>>"
+      ],
+      "return": []
+    },
+    {
+      "name": "supply",
+      "visibility": "public",
+      "is_entry": false,
+      "is_view": true,
+      "generic_type_params": [],
+      "params": [
+        "u128",
+        "0x1::option::Option<0x1::string::String>",
+        "vector<u8>"
+      ],
+      "return": [
+        "0x1::option::Option<u128>"
+      ]
+    },
+    {
+      "name": "nothing",
+      "visibility": "public",
+      "is_entry": false,
+      "is_view": true,
+      "generic_type_params": [],
+      "params": [],
+      "return": []
+    },
+    {
+      "name": "balance",
+      "visibility": "public",
+      "is_entry": false,
+      "is_view": true,
+      "generic_type_params": [
+        {
+          "constraints": []
+        }
+      ],
+      "params": [
+        "address"
+      ],
+      "return": [
+        "u64"
+      ]
+    },
+    {
+      "name": "all_integers",
+      "visibility": "public",
+      "is_entry": false,
+      "is_view": true,
+      "generic_type_params": [],
+      "params": [],
+      "return": [
+        "u8",
+        "u16",
+        "u32",
+        "u64",
+        "u128",
+        "u256",
+        "i8",
+        "i16",
+        "i32",
+        "i64",
+        "i128",
+        "i256"
+      ]
+    },
+    {
+      "name": "all_others",
+      "visibility": "public",
+      "is_entry": false,
+      "is_view": true,
+      "generic_type_params": [],
+      "params": [],
+      "return": [
+        "bool",
+        "0x1::string::String",
+        "address",
+        "vector<u8>",
+        "0x1::object::Object<0x1::fungible_asset::Metadata>",
+        "0xcafe::example::Supply",
+        "vector<0x1::option::Option<vector<address>>>"
+      ]
+    }
+  ],
+  "structs": [
+    {
+      "name": "Supply",
+      "is_native": false,
+      "is_event": false,
+      "abilities": [
+        "store"
+      ],
+      "generic_type_params": [],
+      "fields": [
+        {
+          "name": "current",
+          "type": "u128"
+        },
+        {
+          "name": "maximum",
+          "type": "0x1::option::Option<u128>"
+        },
+        {
+          "name": "name",
+          "type": "0x1::string::String"
+        }
+      ]
+    },
+    {
+      "name": "Positional",
+      "is_native": false,
+      "is_event": false,
+      "abilities": [
+        "store"
+      ],
+      "generic_type_params": [],
+      "fields": [
+        {
+          "name": "_0",
+          "type": "u64"
+        },
+        {
+          "name": "_1",
+          "type": "address"
+        },
+        {
+          "name": "x",
+          "type": "u8"
+        },
+        {
+          "name": "X",
+          "type": "u8"
+        }
+      ]
+    },
+    {
+      "name": "Native",
+      "is_native": true,
+      "is_event": false,
+      "abilities": [
+        "store"
+      ],
+      "generic_type_params": [],
+      "fields": []
+    }
+  ]
+}

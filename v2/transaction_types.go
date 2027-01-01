@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"reflect"
 
 	"github.com/aptos-labs/aptos-go-sdk/v2/internal/bcs"
 )
@@ -360,7 +361,17 @@ func writeArg(ser *bcs.Serializer, arg any) error {
 	case bcs.Marshaler:
 		v.MarshalBCS(ser)
 	default:
-		return fmt.Errorf("unsupported argument type: %T", arg)
+		// Move vector<T>: ULEB128(len) || elements
+		value := reflect.ValueOf(arg)
+		if value.Kind() != reflect.Slice {
+			return fmt.Errorf("unsupported argument type: %T", arg)
+		}
+		ser.Uleb128(uint32(value.Len())) //nolint:gosec // far more than fits in a transaction
+		for i := range value.Len() {
+			if err := writeArg(ser, value.Index(i).Interface()); err != nil {
+				return fmt.Errorf("element %d: %w", i, err)
+			}
+		}
 	}
 	return nil
 }
