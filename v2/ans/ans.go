@@ -174,7 +174,7 @@ func (c *Client) GetNameInfo(ctx context.Context, name Name) (*NameInfo, error) 
 		Module:   aptos.ModuleID{Address: c.routerAddress, Name: "router"},
 		Function: "get_target_addr",
 		TypeArgs: nil,
-		Args:     []any{name.Domain, name.Subdomain},
+		Args:     []any{name.Domain, subdomainOption(name.Subdomain)},
 	}
 
 	result, err := c.client.View(ctx, payload)
@@ -211,11 +211,11 @@ func (c *Client) GetNameInfo(ctx context.Context, name Name) (*NameInfo, error) 
 		return nil, fmt.Errorf("invalid target address: %w", err)
 	}
 
-	// Get expiration info
+	// Get expiration info. The router still returns the target address of some
+	// expired names, so it's not safe to use the address without.
 	expiresAt, err := c.getExpiration(ctx, name)
 	if err != nil {
-		// If we can't get expiration, use a far future date
-		expiresAt = time.Now().Add(100 * 365 * 24 * time.Hour)
+		return nil, fmt.Errorf("failed to query expiration of name: %w", err)
 	}
 
 	return &NameInfo{
@@ -230,7 +230,7 @@ func (c *Client) getExpiration(ctx context.Context, name Name) (time.Time, error
 		Module:   aptos.ModuleID{Address: c.routerAddress, Name: "router"},
 		Function: "get_expiration",
 		TypeArgs: nil,
-		Args:     []any{name.Domain, name.Subdomain},
+		Args:     []any{name.Domain, subdomainOption(name.Subdomain)},
 	}
 
 	result, err := c.client.View(ctx, payload)
@@ -305,22 +305,31 @@ func (c *Client) GetPrimaryName(ctx context.Context, address aptos.AccountAddres
 	return domain + TLD, nil
 }
 
-// IsAvailable checks if a name is available for registration.
+// IsAvailable checks if a name is available for registration. That includes names
+// that expired long enough ago.
 func (c *Client) IsAvailable(ctx context.Context, name string) (bool, error) {
 	parsed, err := ParseName(name)
 	if err != nil {
 		return false, err
 	}
 
-	_, err = c.GetNameInfo(ctx, *parsed)
+	result, err := c.client.View(ctx, &aptos.ViewPayload{
+		Module:   aptos.ModuleID{Address: c.routerAddress, Name: "router"},
+		Function: "can_register",
+		TypeArgs: nil,
+		Args:     []any{parsed.Domain, subdomainOption(parsed.Subdomain)},
+	})
 	if err != nil {
-		if errors.Is(err, ErrNameNotFound) {
-			return true, nil
-		}
-		return false, err
+		return false, fmt.Errorf("failed to query if name can be registered: %w", err)
 	}
-
-	return false, nil
+	if len(result) == 0 {
+		return false, errors.New("unexpected response format")
+	}
+	available, ok := result[0].(bool)
+	if !ok {
+		return false, errors.New("unexpected response format")
+	}
+	return available, nil
 }
 
 // secondsPerYear is used to convert the user-facing "years" registration

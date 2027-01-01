@@ -109,19 +109,17 @@ func TestClient_GetNameInfo_UnexpectedFormat(t *testing.T) {
 	require.Error(t, err)
 }
 
-func TestClient_GetNameInfo_ExpirationFallback(t *testing.T) {
+func TestClient_GetNameInfo_UnknownExpiration(t *testing.T) {
 	t.Parallel()
 	// get_target_addr resolves, but get_expiration returns an empty result.
-	// GetNameInfo must fall back to a far-future expiration rather than fail.
+	// The name may have expired, so GetNameInfo must not claim that it is valid.
 	fake := testutil.NewFakeClient().
 		WithViewResult("get_target_addr", []any{optionSome(aptos.AccountFour.String())}).
 		WithViewResult("get_expiration", []any{})
 
 	c := NewClient(fake)
-	info, err := c.GetNameInfo(context.Background(), Name{Domain: "alice"})
-	require.NoError(t, err)
-	assert.Equal(t, aptos.AccountFour, info.Target)
-	assert.False(t, info.IsExpired())
+	_, err := c.GetNameInfo(context.Background(), Name{Domain: "alice"})
+	require.Error(t, err)
 }
 
 func TestClient_GetNameInfo_InvalidTargetAddress(t *testing.T) {
@@ -197,7 +195,7 @@ func TestClient_GetPrimaryName_ViewError(t *testing.T) {
 func TestClient_IsAvailable_True(t *testing.T) {
 	t.Parallel()
 	fake := testutil.NewFakeClient().
-		WithViewResult("get_target_addr", []any{optionNone()})
+		WithViewResult("can_register", []any{true})
 
 	c := NewClient(fake)
 	available, err := c.IsAvailable(context.Background(), "free.apt")
@@ -208,8 +206,7 @@ func TestClient_IsAvailable_True(t *testing.T) {
 func TestClient_IsAvailable_False(t *testing.T) {
 	t.Parallel()
 	fake := testutil.NewFakeClient().
-		WithViewResult("get_target_addr", []any{optionSome(aptos.AccountFour.String())}).
-		WithViewResult("get_expiration", []any{futureUnixString()})
+		WithViewResult("can_register", []any{false})
 
 	c := NewClient(fake)
 	available, err := c.IsAvailable(context.Background(), "taken.apt")
