@@ -276,10 +276,7 @@ func BuildFeePayerTransaction(
 	payload aptos.Payload,
 	opts ...aptos.TransactionOption,
 ) (*FeePayerRawTransaction, error) {
-	// Add fee payer option
-	opts = append(opts, aptos.WithFeePayer(feePayer))
-
-	// Build raw transaction
+	// Build raw transaction. It doesn't contain the fee payer, which is added below.
 	rawTxn, err := client.BuildTransaction(ctx, sender, payload, opts...)
 	if err != nil {
 		return nil, err

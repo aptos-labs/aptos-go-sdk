@@ -68,6 +68,10 @@ type APIError struct {
 	// VMStatus contains VM execution status for transaction errors.
 	VMStatus *VMStatus
 
+	// VMErrorCode is the status code of the VM if it rejected the transaction,
+	// for example 3 for SEQUENCE_NUMBER_TOO_OLD.
+	VMErrorCode *uint64
+
 	// RequestMethod is the HTTP method of the failed request.
 	RequestMethod string
 

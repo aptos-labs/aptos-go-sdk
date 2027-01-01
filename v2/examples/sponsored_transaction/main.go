@@ -19,6 +19,7 @@ import (
 	"time"
 
 	aptos "github.com/aptos-labs/aptos-go-sdk/v2"
+	"github.com/aptos-labs/aptos-go-sdk/v2/sponsored"
 )
 
 func main() {
@@ -111,21 +112,22 @@ func main() {
 	fmt.Printf("Gas paid by: Sponsor\n")
 	fmt.Println()
 
-	// Build the transaction with fee payer option
-	rawTxn, err := client.BuildTransaction(
-		ctx, senderAddr, payload,
-		aptos.WithFeePayer(feePayerAddr),
+	// Build the transaction together with the fee payer
+	feePayerTxn, err := sponsored.BuildFeePayerTransaction(
+		ctx, client, senderAddr, feePayerAddr, payload,
 		aptos.WithGasEstimation(),
 	)
 	if err != nil {
 		log.Fatalf("Failed to build transaction: %v", err)
 	}
 
+	rawTxn := feePayerTxn.RawTxn
 	fmt.Println("Transaction built successfully:")
 	fmt.Printf("  Sender: %s\n", rawTxn.Sender.String())
 	fmt.Printf("  Sequence Number: %d\n", rawTxn.SequenceNumber)
 	fmt.Printf("  Max Gas: %d\n", rawTxn.MaxGasAmount)
 	fmt.Printf("  Gas Price: %d\n", rawTxn.GasUnitPrice)
+	fmt.Printf("  Fee Payer: %s\n", feePayerTxn.FeePayer.String())
 	fmt.Println()
 
 	// ============================================================
@@ -135,12 +137,8 @@ func main() {
 	fmt.Println("---------------------------------")
 	fmt.Println()
 
-	fmt.Println("// Step 1: Create the fee payer transaction for signing")
-	fmt.Println("feePayerTxn := &aptos.FeePayerTransaction{")
-	fmt.Println("    RawTxn:           rawTxn,")
-	fmt.Println("    SecondarySigners: []aptos.AccountAddress{}, // empty for simple transfer")
-	fmt.Println("    FeePayer:         feePayerAddr,")
-	fmt.Println("}")
+	fmt.Println("// Step 1: Build the transaction, with the address of the fee payer")
+	fmt.Println("feePayerTxn, _ := sponsored.BuildFeePayerTransaction(ctx, client, aliceAddr, sponsorAddr, payload)")
 	fmt.Println("")
 	fmt.Println("// Step 2: Get the signing message (includes fee payer)")
 	fmt.Println("signingMessage, _ := feePayerTxn.SigningMessage()")
@@ -152,14 +150,7 @@ func main() {
 	fmt.Println("feePayerAuth, _ := sponsorSigner.Sign(signingMessage)")
 	fmt.Println("")
 	fmt.Println("// Step 5: Create the signed transaction")
-	fmt.Println("signedTxn, _ := aptos.NewFeePayerSignedTransaction(")
-	fmt.Println("    rawTxn,")
-	fmt.Println("    senderAuth,")
-	fmt.Println("    []aptos.AccountAddress{}, // no secondary signers")
-	fmt.Println("    []*aptos.AccountAuthenticator{}, // no secondary auths")
-	fmt.Println("    feePayerAddr,")
-	fmt.Println("    feePayerAuth,")
-	fmt.Println(")")
+	fmt.Println("signedTxn, _ := feePayerTxn.Sign(senderAuth, nil, feePayerAuth) // no secondary signers")
 	fmt.Println("")
 	fmt.Println("// Step 6: Submit to the network")
 	fmt.Println("result, _ := client.SubmitTransaction(ctx, signedTxn)")
@@ -173,7 +164,11 @@ func main() {
 	fmt.Println("----------------------------------")
 	fmt.Println()
 
-	fmt.Println("// The SDK provides a helper function for simpler signing:")
+	fmt.Println("// If both signers are available, one call does all of the above:")
+	fmt.Println("result, err := sponsored.SignAndSubmitSponsoredTransaction(ctx, client, aliceSigner, sponsorSigner, payload)")
+	fmt.Println("")
+	fmt.Println("// Or sign a raw transaction yourself. SignAndSubmitTransaction can't be used,")
+	fmt.Println("// because it only has the signer of the sender:")
 	fmt.Println("signedTxn, err := aptos.SignFeePayerTransaction(")
 	fmt.Println("    aliceSigner,     // sender signer")
 	fmt.Println("    sponsorSigner,   // fee payer signer")

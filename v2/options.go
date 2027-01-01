@@ -212,7 +212,12 @@ func WithSequenceNumber(seqNum uint64) TransactionOption {
 	}
 }
 
-// WithSimulation enables transaction simulation before submission.
+// WithSimulation makes [Client.SignAndSubmitTransaction] simulate the
+// transaction first. If the simulation fails, the transaction is not submitted
+// and an error is returned.
+//
+// BuildTransaction returns an error for this option, because it neither
+// simulates nor submits. Use SimulateTransaction there.
 func WithSimulation() TransactionOption {
 	return func(c *TransactionConfig) {
 		c.Simulate = true
@@ -235,6 +240,11 @@ func WithPrioritizedGas() TransactionOption {
 }
 
 // WithSecondarySigners sets secondary signers for multi-agent transactions.
+//
+// A RawTransaction doesn't contain the secondary signers, they have to be passed
+// again to sign it: see [SignMultiAgentTransaction].
+// SignAndSubmitTransaction returns an error for this option, because it only has
+// the signer of the sender.
 func WithSecondarySigners(signers ...AccountAddress) TransactionOption {
 	return func(c *TransactionConfig) {
 		c.SecondarySigners = signers
@@ -242,6 +252,11 @@ func WithSecondarySigners(signers ...AccountAddress) TransactionOption {
 }
 
 // WithFeePayer sets the fee payer for sponsored transactions.
+//
+// A RawTransaction doesn't contain the fee payer, it has to be passed again to
+// sign it: see [SignFeePayerTransaction], or the sponsored package.
+// SignAndSubmitTransaction returns an error for this option, because it only has
+// the signer of the sender.
 func WithFeePayer(feePayer AccountAddress) TransactionOption {
 	return func(c *TransactionConfig) {
 		c.FeePayer = &feePayer

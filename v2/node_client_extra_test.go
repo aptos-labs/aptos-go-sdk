@@ -488,7 +488,7 @@ func TestChainID_PreconfiguredNoFetch(t *testing.T) {
 // Go-native types into the JSON shape Aptos's /view endpoint expects.
 //
 // In particular u64/int64 must be stringified (since JSON numbers can't hold
-// the full u64 range), and []byte must pass through unchanged.
+// the full u64 range), and []byte must be hex.
 func TestNormalizeViewArg(t *testing.T) {
 	t.Parallel()
 
@@ -507,7 +507,14 @@ func TestNormalizeViewArg(t *testing.T) {
 		{"big.Int nil", (*big.Int)(nil), nil},
 		{"bool passes through", true, true},
 		{"string passes through", "hello", "hello"},
-		{"byte slice passes through", []byte{1, 2, 3}, []byte{1, 2, 3}},
+		{"byte slice as hex", []byte{1, 2, 3}, "0x010203"},
+		{"empty byte slice as hex", []byte{}, "0x"},
+		{"byte array as hex", [2]byte{1, 2}, "0x0102"},
+		{"nested byte slices as hex", [][]byte{{1}, {2}}, []any{"0x01", "0x02"}},
+		{"address passes through", AccountOne, AccountOne},
+		{"u256 marker stringified", U256Arg{Value: big.NewInt(5)}, "5"},
+		{"none", None(), map[string]any{"vec": []any{}}},
+		{"some", Some(uint64(5)), map[string]any{"vec": []any{"5"}}},
 		{"slice of u64 stringified element-wise", []uint64{1, 2}, []any{"1", "2"}},
 		{"map with string keys recurses", map[string]any{"k": uint64(5)}, map[string]any{"k": "5"}},
 	}

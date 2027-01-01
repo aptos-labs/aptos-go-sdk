@@ -141,6 +141,7 @@ func (c *retryHTTPClient) Do(ctx context.Context, req *http.Request) (*http.Resp
 	// req.Context() instead of the explicit ctx argument.
 	req = req.WithContext(ctx)
 
+	tracker := retryTrackerFrom(ctx)
 	errorStatusCap := c.errorStatusCap()
 	rateLimitCap := c.rateLimitCap()
 	var errorStatusRetries, rateLimitRetries int
@@ -165,6 +166,12 @@ func (c *retryHTTPClient) Do(ctx context.Context, req *http.Request) (*http.Resp
 		resp, err = c.inner.Do(ctx, req)
 
 		reason, wait := c.classifyRetry(resp, err)
+		if reason != retryNone && tracker != nil && isAmbiguousOutcome(resp, err) {
+			if tracker.noAmbiguousRetry {
+				return resp, err
+			}
+			tracker.ambiguous = true
+		}
 
 		// Each retry category is capped independently. MaxRetries is a strict
 		// cap on error/status retries and is not raised by enabling rate-limit

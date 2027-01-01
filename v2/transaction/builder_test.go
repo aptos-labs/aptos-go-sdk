@@ -1,10 +1,12 @@
 package transaction
 
 import (
+	"context"
 	"testing"
 	"time"
 
 	aptos "github.com/aptos-labs/aptos-go-sdk/v2"
+	"github.com/aptos-labs/aptos-go-sdk/v2/testutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -329,4 +331,43 @@ func TestBuilder_BuildOffline(t *testing.T) {
 	require.Error(t, err)
 	_, err = New().SequenceNumber(1).BuildOffline(4, 1)
 	require.Error(t, err)
+}
+
+func TestBuilder_Build_UnsupportedSettings(t *testing.T) {
+	t.Parallel()
+	client := testutil.NewFakeClient()
+	from, to := aptos.AccountOne, aptos.AccountTwo
+
+	tests := map[string]struct {
+		builder *Builder
+		want    string
+	}{
+		"fee payer":         {TransferAPT(from, to, 1).SequenceNumber(1).FeePayer(to), "sponsored.BuildFeePayerTransaction"},
+		"secondary signers": {TransferAPT(from, to, 1).SequenceNumber(1).SecondarySigners(to), "aptos.SignMultiAgentTransaction"},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			_, err := tt.builder.Build(context.Background(), client)
+			require.ErrorContains(t, err, tt.want)
+			_, err = tt.builder.BuildOffline(4, 1)
+			require.ErrorContains(t, err, tt.want)
+		})
+	}
+
+	_, err := TransferAPT(from, to, 1).SimulateFirst().Build(context.Background(), client)
+	require.ErrorContains(t, err, "client.SimulateTransaction")
+	_, err = TransferAPT(from, to, 1).Build(context.Background(), client)
+	require.NoError(t, err)
+}
+
+func TestBuilder_Options_KeepsSigners(t *testing.T) {
+	t.Parallel()
+	config := &aptos.TransactionConfig{}
+	for _, opt := range New().FeePayer(aptos.AccountTwo).SecondarySigners(aptos.AccountThree).Options() {
+		opt(config)
+	}
+	require.NotNil(t, config.FeePayer)
+	assert.Equal(t, aptos.AccountTwo, *config.FeePayer)
+	assert.Equal(t, []aptos.AccountAddress{aptos.AccountThree}, config.SecondarySigners)
 }

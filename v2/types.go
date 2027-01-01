@@ -1,6 +1,9 @@
 package aptos
 
 import (
+	"encoding/json"
+	"strconv"
+
 	"github.com/aptos-labs/aptos-go-sdk/v2/internal/types"
 )
 
@@ -215,9 +218,28 @@ type BatchSubmitFailure struct {
 	Error struct {
 		Message   string `json:"message"`
 		ErrorCode string `json:"error_code"`
-		VMStatus  string `json:"vm_error_code,omitempty"`
+		// VMStatus is VMErrorCode as a decimal string, or empty.
+		//
+		// Deprecated: Use VMErrorCode
+		VMStatus string `json:"-"`
+		// VMErrorCode is the status code of the VM if it rejected the
+		// transaction, for example 3 for SEQUENCE_NUMBER_TOO_OLD.
+		VMErrorCode *uint64 `json:"vm_error_code,omitempty"`
 	} `json:"error"`
 	TransactionIndex int `json:"transaction_index"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (f *BatchSubmitFailure) UnmarshalJSON(data []byte) error {
+	type plain BatchSubmitFailure
+	if err := json.Unmarshal(data, (*plain)(f)); err != nil {
+		return err
+	}
+	f.Error.VMStatus = ""
+	if f.Error.VMErrorCode != nil {
+		f.Error.VMStatus = strconv.FormatUint(*f.Error.VMErrorCode, 10)
+	}
+	return nil
 }
 
 // HealthCheckResponse contains the result of a health check.

@@ -3,6 +3,7 @@ package aptos
 import (
 	"bytes"
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -16,6 +17,7 @@ import (
 	"reflect"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/aptos-labs/aptos-go-sdk/v2/internal/bcs"
@@ -27,8 +29,7 @@ type nodeClient struct {
 	httpClient HTTPDoer
 	baseURL    *url.URL
 	logger     *slog.Logger
-	chainID    uint8
-	chainIDSet bool
+	chainID    atomic.Uint32 // 0 if not known yet
 }
 
 // newNodeClient creates a new nodeClient from the configuration.
@@ -56,14 +57,14 @@ func newNodeClient(config *ClientConfig) (*nodeClient, error) {
 	// WithRetryConfig, nor WithRateLimitHandling were supplied.
 	httpClient = newRetryHTTPClient(httpClient, config.retryConfig, config.rateLimitConfig, logger)
 
-	return &nodeClient{
+	client := &nodeClient{
 		config:     config,
 		httpClient: httpClient,
 		baseURL:    baseURL,
 		logger:     logger,
-		chainID:    config.network.ChainID,
-		chainIDSet: config.network.ChainID != 0,
-	}, nil
+	}
+	client.chainID.Store(uint32(config.network.ChainID))
+	return client, nil
 }
 
 // defaultHTTPClient wraps http.Client to implement HTTPDoer.
@@ -91,8 +92,8 @@ func (c *nodeClient) Info(ctx context.Context) (*NodeInfo, error) {
 
 // ChainID returns the chain ID of the connected network.
 func (c *nodeClient) ChainID(ctx context.Context) (uint8, error) {
-	if c.chainIDSet {
-		return c.chainID, nil
+	if chainID := c.chainID.Load(); chainID != 0 {
+		return uint8(chainID), nil //nolint:gosec // only ever set from a uint8
 	}
 
 	info, err := c.Info(ctx)
@@ -100,9 +101,8 @@ func (c *nodeClient) ChainID(ctx context.Context) (uint8, error) {
 		return 0, err
 	}
 
-	c.chainID = info.ChainID
-	c.chainIDSet = true
-	return c.chainID, nil
+	c.chainID.Store(uint32(info.ChainID))
+	return info.ChainID, nil
 }
 
 // Account returns information about an account.
@@ -221,8 +221,8 @@ func parseU64Balance(value any) (uint64, error) {
 	}
 }
 
-// BuildTransaction builds an unsigned transaction.
-func (c *nodeClient) BuildTransaction(ctx context.Context, sender AccountAddress, payload Payload, opts ...TransactionOption) (*RawTransaction, error) {
+// newTransactionConfig applies opts on top of the defaults.
+func newTransactionConfig(opts []TransactionOption) *TransactionConfig {
 	config := &TransactionConfig{
 		MaxGasAmount:       DefaultMaxGasAmount,
 		ExpirationDuration: 30 * time.Second,
@@ -230,7 +230,20 @@ func (c *nodeClient) BuildTransaction(ctx context.Context, sender AccountAddress
 	for _, opt := range opts {
 		opt(config)
 	}
+	return config
+}
 
+// BuildTransaction builds an unsigned transaction.
+func (c *nodeClient) BuildTransaction(ctx context.Context, sender AccountAddress, payload Payload, opts ...TransactionOption) (*RawTransaction, error) {
+	config := newTransactionConfig(opts)
+	if config.Simulate {
+		return nil, errors.New("WithSimulation is only supported by SignAndSubmitTransaction, use SimulateTransaction to simulate a built transaction")
+	}
+
+	return c.buildTransaction(ctx, sender, payload, config)
+}
+
+func (c *nodeClient) buildTransaction(ctx context.Context, sender AccountAddress, payload Payload, config *TransactionConfig) (*RawTransaction, error) {
 	// Orderless transactions are validated by a one-time nonce rather than the
 	// account's sequence number, so we wrap the payload and use u64::MAX as the
 	// sequence number without fetching the account.
@@ -426,6 +439,10 @@ func (c *nodeClient) simulateSigned(ctx context.Context, signed *SignedTransacti
 }
 
 // SubmitTransaction submits a signed transaction to the network.
+//
+// If the outcome is ambiguous, for example because of a timeout, the transaction
+// is looked up by its hash. An [UnknownSubmissionError] with the hash is returned
+// if it isn't found.
 func (c *nodeClient) SubmitTransaction(ctx context.Context, signed *SignedTransaction) (*SubmitResult, error) {
 	// Serialize to BCS
 	txnBytes, err := bcs.Serialize(signed)
@@ -436,9 +453,25 @@ func (c *nodeClient) SubmitTransaction(ctx context.Context, signed *SignedTransa
 		return nil, err
 	}
 
-	var result SubmitResult
-	if err := c.postBCS(ctx, "transactions", txnBytes, &result); err != nil {
+	if err := ctx.Err(); err != nil {
 		return nil, err
+	}
+
+	var result SubmitResult
+	submitCtx, tracker := withRetryTracker(ctx, false)
+	if err := c.postBCS(submitCtx, "transactions", txnBytes, &result); err != nil {
+		if !tracker.ambiguous && !isAmbiguousError(err) {
+			return nil, err
+		}
+		// The node may have accepted the transaction anyway
+		hash, hashErr := signed.Hash()
+		if hashErr != nil {
+			return nil, errors.Join(err, hashErr)
+		}
+		if c.lookupSubmitted(ctx, []string{hash})[0] {
+			return &SubmitResult{Hash: hash}, nil
+		}
+		return nil, &UnknownSubmissionError{Hashes: []string{hash}, Err: err}
 	}
 
 	return &result, nil
@@ -446,11 +479,32 @@ func (c *nodeClient) SubmitTransaction(ctx context.Context, signed *SignedTransa
 
 // SignAndSubmitTransaction signs and submits a transaction.
 // The signer must implement TransactionSigner to provide both signing and address.
+// With [WithSimulation], the transaction is only submitted if simulating it succeeds.
 func (c *nodeClient) SignAndSubmitTransaction(ctx context.Context, signer TransactionSigner, payload Payload, opts ...TransactionOption) (*SubmitResult, error) {
+	config := newTransactionConfig(opts)
+	if config.FeePayer != nil {
+		return nil, errors.New("SignAndSubmitTransaction can't sign for a fee payer: use sponsored.SignAndSubmitSponsoredTransaction, or BuildTransaction, SignFeePayerTransaction, and SubmitTransaction")
+	}
+	if len(config.SecondarySigners) > 0 {
+		return nil, errors.New("SignAndSubmitTransaction can't sign for secondary signers: use BuildTransaction, SignMultiAgentTransaction, and SubmitTransaction")
+	}
+
 	// Build the transaction
-	txn, err := c.BuildTransaction(ctx, signer.Address(), payload, opts...)
+	txn, err := c.buildTransaction(ctx, signer.Address(), payload, config)
 	if err != nil {
 		return nil, err
+	}
+
+	if config.Simulate {
+		// Simulate exactly what is going to be submitted, without estimating
+		// another gas price or amount.
+		result, err := c.SimulateTransaction(ctx, txn, signer, func(c *TransactionConfig) { c.EstimateGas = false })
+		if err != nil {
+			return nil, fmt.Errorf("transaction was not submitted, failed to simulate it: %w", err)
+		}
+		if !result.Success {
+			return nil, fmt.Errorf("transaction was not submitted, the simulation failed with %q: %w", result.VMStatus, ErrTransactionFailed)
+		}
 	}
 
 	// Sign the transaction using the helper function
@@ -464,6 +518,11 @@ func (c *nodeClient) SignAndSubmitTransaction(ctx context.Context, signer Transa
 }
 
 // WaitForTransaction waits for a transaction to be confirmed.
+//
+// Errors that can go away by themselves (404, 408, 429, 5xx, and connection
+// errors) are retried until the timeout, any other error is returned right away.
+// After a timeout, the error matches [ErrTimeout] and has the hash and the last
+// error. The transaction may still be committed until it expires.
 func (c *nodeClient) WaitForTransaction(ctx context.Context, hash string, opts ...PollOption) (*Transaction, error) {
 	config := &PollConfig{
 		PollInterval: 1 * time.Second,
@@ -474,36 +533,56 @@ func (c *nodeClient) WaitForTransaction(ctx context.Context, hash string, opts .
 	}
 
 	deadline := time.Now().Add(config.Timeout)
-	for time.Now().Before(deadline) {
-		txn, err := c.Transaction(ctx, hash)
-		if err != nil {
-			var apiErr *APIError
-			if ok := isAPIError(err, &apiErr); ok && apiErr.StatusCode == http.StatusNotFound {
-				// Transaction not found yet, keep polling
-				select {
-				case <-ctx.Done():
-					return nil, ctx.Err()
-				case <-time.After(config.PollInterval):
-					continue
-				}
-			}
+	backoff := config.PollInterval
+	final := false // The time is over, this is the last poll
+	var lastErr error
+	for {
+		requestDeadline := deadline
+		if final {
+			requestDeadline = time.Now().Add(finalPollTimeout)
+		}
+		requestCtx, cancel := context.WithDeadline(ctx, requestDeadline)
+		txn, err := c.Transaction(requestCtx, hash)
+		timedOut := requestCtx.Err() != nil
+		cancel()
+
+		switch {
+		case ctx.Err() != nil && err != nil:
+			return nil, fmt.Errorf("waiting for transaction %s: %w", hash, ctx.Err())
+		case err != nil && !isRetryablePollError(err):
 			return nil, err
-		}
-
-		// Check if transaction is committed
-		if txn.Type == "pending_transaction" {
-			select {
-			case <-ctx.Done():
-				return nil, ctx.Err()
-			case <-time.After(config.PollInterval):
-				continue
+		case err != nil:
+			// Our own deadline says nothing about why the transaction isn't
+			// there, keep the earlier error if there is one.
+			if !timedOut || lastErr == nil {
+				lastErr = err
 			}
+			if !IsNotFound(err) {
+				backoff = max(config.PollInterval, min(2*backoff, maxPollBackoff))
+			}
+		case txn.Type != "pending_transaction":
+			return txn, nil
+		default:
+			lastErr = nil
+			backoff = config.PollInterval
 		}
 
-		return txn, nil
+		if final {
+			if lastErr != nil {
+				return nil, fmt.Errorf("%w: transaction %s is not known to be committed: %w", ErrTimeout, hash, lastErr)
+			}
+			return nil, fmt.Errorf("%w: transaction %s is still pending", ErrTimeout, hash)
+		}
+		remaining := time.Until(deadline)
+		final = remaining <= backoff
+		timer := time.NewTimer(min(backoff, remaining))
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return nil, fmt.Errorf("waiting for transaction %s: %w", hash, ctx.Err())
+		case <-timer.C:
+		}
 	}
-
-	return nil, fmt.Errorf("%w: transaction %s", ErrTimeout, hash)
 }
 
 // Transaction returns a transaction by hash.
@@ -547,7 +626,8 @@ func (c *nodeClient) Transactions(ctx context.Context, start *uint64, limit *uin
 	return txns, nil
 }
 
-// TransactionsIter returns an iterator over transactions.
+// TransactionsIter returns an iterator over transactions. It ends after the
+// latest transaction.
 func (c *nodeClient) TransactionsIter(ctx context.Context, start *uint64) iter.Seq2[*Transaction, error] {
 	return func(yield func(*Transaction, error) bool) {
 		var currentStart *uint64
@@ -559,6 +639,9 @@ func (c *nodeClient) TransactionsIter(ctx context.Context, start *uint64) iter.S
 		limit := uint64(100)
 		for {
 			txns, err := c.Transactions(ctx, currentStart, &limit)
+			if isPastLedgerEnd(err) {
+				return
+			}
 			if err != nil {
 				yield(nil, err)
 				return
@@ -579,6 +662,14 @@ func (c *nodeClient) TransactionsIter(ctx context.Context, start *uint64) iter.S
 			currentStart = &lastVersion
 		}
 	}
+}
+
+// isPastLedgerEnd tells if the node refused to list transactions because the
+// start version doesn't exist yet. It doesn't return an empty list for that.
+func isPastLedgerEnd(err error) bool {
+	var apiErr *APIError
+	return errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusBadRequest &&
+		strings.Contains(apiErr.Message, "higher than the current ledger version")
 }
 
 func normalizeViewArgs(args []any) []any {
@@ -608,6 +699,27 @@ func normalizeViewArg(arg any) any {
 		return bi.String()
 	}
 
+	switch v := arg.(type) {
+	case U128Arg:
+		return normalizeViewArg(v.Value)
+	case U256Arg:
+		return normalizeViewArg(v.Value)
+	case I128Arg:
+		return normalizeViewArg(v.Value)
+	case I256Arg:
+		return normalizeViewArg(v.Value)
+	case *Option:
+		if v == nil || v.Value == nil {
+			return map[string]any{"vec": []any{}}
+		}
+		return map[string]any{"vec": []any{normalizeViewArg(v.Value)}}
+	case Option:
+		return normalizeViewArg(&v)
+	case json.Marshaler:
+		// E.g. AccountAddress, which is an array of bytes
+		return arg
+	}
+
 	value := reflect.ValueOf(arg)
 	switch value.Kind() {
 	case reflect.Uint, reflect.Uint64:
@@ -620,7 +732,11 @@ func normalizeViewArg(arg any) any {
 		return strconv.FormatInt(value.Int(), 10)
 	case reflect.Slice, reflect.Array:
 		if value.Type().Elem().Kind() == reflect.Uint8 {
-			return arg
+			// The node expects vector<u8> as hex, encoding/json would
+			// write a []byte as base64.
+			data := make([]byte, value.Len())
+			reflect.Copy(reflect.ValueOf(data), value)
+			return "0x" + hex.EncodeToString(data)
 		}
 		normalized := make([]any, value.Len())
 		for i := range normalized {
@@ -788,6 +904,9 @@ func (c *nodeClient) AccountTransactions(ctx context.Context, address AccountAdd
 }
 
 // BatchSubmitTransaction submits multiple signed transactions in a single request.
+//
+// An ambiguous outcome is handled as in [Client.SubmitTransaction], the
+// [UnknownSubmissionError] has the hashes of the transactions that weren't found.
 func (c *nodeClient) BatchSubmitTransaction(ctx context.Context, signed []*SignedTransaction) (*BatchSubmitResult, error) {
 	// Serialize all transactions
 	ser := bcs.NewSerializer()
@@ -803,11 +922,34 @@ func (c *nodeClient) BatchSubmitTransaction(ctx context.Context, signed []*Signe
 		}
 	}
 
-	var result BatchSubmitResult
-	if err := c.postBCS(ctx, "transactions/batch", ser.ToBytes(), &result); err != nil {
+	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 
+	var result BatchSubmitResult
+	submitCtx, tracker := withRetryTracker(ctx, false)
+	err := c.postBCS(submitCtx, "transactions/batch", ser.ToBytes(), &result)
+	if err != nil {
+		if !tracker.ambiguous && !isAmbiguousError(err) {
+			return nil, err
+		}
+		unknown, hashErr := c.lookupUnsubmitted(ctx, signed)
+		if hashErr != nil {
+			return nil, errors.Join(err, hashErr)
+		}
+		if len(unknown) > 0 {
+			return nil, &UnknownSubmissionError{Hashes: unknown, Err: err}
+		}
+		return &BatchSubmitResult{}, nil
+	}
+
+	if tracker.ambiguous && len(result.TransactionFailures) > 0 {
+		// The batch was sent more than once, a transaction can fail only
+		// because the node already has it from the earlier attempt.
+		if err := c.dropSubmittedFailures(ctx, signed, &result); err != nil {
+			return nil, err
+		}
+	}
 	return &result, nil
 }
 
@@ -846,6 +988,9 @@ func (c *nodeClient) EventsByCreationNumber(ctx context.Context, address Account
 // faucets return an empty body or an object with no hashes), we fall back to
 // best-effort behavior: return nil rather than fail, since the caller can
 // always re-poll for the balance.
+//
+// Only requests that the faucet refused with a 429 are retried, if that is
+// enabled. After any other failure the faucet may have sent the funds already.
 func (c *nodeClient) Fund(ctx context.Context, address AccountAddress, amount uint64) error {
 	if c.config.network.FaucetURL == "" {
 		return errors.New("faucet not available for this network")
@@ -867,7 +1012,10 @@ func (c *nodeClient) Fund(ctx context.Context, address AccountAddress, amount ui
 		return err
 	}
 
-	resp, err := c.httpClient.Do(ctx, req)
+	// The faucet may have sent the funds if the outcome is ambiguous, a retry
+	// could mint twice.
+	mintCtx, _ := withRetryTracker(ctx, true)
+	resp, err := c.httpClient.Do(mintCtx, req)
 	if err != nil {
 		return err
 	}
@@ -1018,11 +1166,14 @@ func (c *nodeClient) doRequestReturningHeaders(ctx context.Context, req *http.Re
 			Message   string    `json:"message"`
 			ErrorCode string    `json:"error_code"`
 			VMStatus  *VMStatus `json:"vm_status"`
+			// VMErrorCode is e.g. the status code of a rejected transaction
+			VMErrorCode *uint64 `json:"vm_error_code"`
 		}
 		if json.Unmarshal(body, &errResp) == nil {
 			apiErr.Message = errResp.Message
 			apiErr.ErrorCode = errResp.ErrorCode
 			apiErr.VMStatus = errResp.VMStatus
+			apiErr.VMErrorCode = errResp.VMErrorCode
 		} else {
 			apiErr.Message = string(body)
 		}

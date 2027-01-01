@@ -162,12 +162,19 @@ func (b *Builder) ExpirationTimestamp(ts time.Time) *Builder {
 }
 
 // SecondarySigners adds secondary signers for multi-agent transactions.
+//
+// A RawTransaction can't contain them, so Build and BuildOffline return an error.
+// Build without them and sign with aptos.SignMultiAgentTransaction instead.
 func (b *Builder) SecondarySigners(addrs ...aptos.AccountAddress) *Builder {
 	b.secondarySigners = append(b.secondarySigners, addrs...)
 	return b
 }
 
 // FeePayer sets a fee payer for sponsored transactions.
+//
+// A RawTransaction can't contain it, so Build and BuildOffline return an error.
+// Use sponsored.BuildFeePayerTransaction, or build without it and sign with
+// aptos.SignFeePayerTransaction instead.
 func (b *Builder) FeePayer(addr aptos.AccountAddress) *Builder {
 	b.feePayer = &addr
 	return b
@@ -186,7 +193,10 @@ func (b *Builder) PrioritizedGas() *Builder {
 	return b
 }
 
-// SimulateFirst simulates the transaction before submission.
+// SimulateFirst simulates the transaction before submission, if Options are
+// passed to client.SignAndSubmitTransaction.
+//
+// Build and BuildOffline return an error, because they don't submit.
 func (b *Builder) SimulateFirst() *Builder {
 	b.simulateBeforeSubmit = true
 	return b
@@ -206,6 +216,18 @@ func (b *Builder) Validate() error {
 	return nil
 }
 
+// checkRawTransaction returns an error for settings that a RawTransaction can't
+// contain, instead of silently dropping them.
+func (b *Builder) checkRawTransaction() error {
+	if b.IsFeePayer() {
+		return errors.New("a raw transaction can't contain the fee payer: use sponsored.BuildFeePayerTransaction, or build without FeePayer and sign with aptos.SignFeePayerTransaction")
+	}
+	if b.IsMultiAgent() {
+		return errors.New("a raw transaction can't contain secondary signers: build without SecondarySigners and sign with aptos.SignMultiAgentTransaction")
+	}
+	return nil
+}
+
 // Build constructs a RawTransaction from the builder configuration.
 // It fetches required data (sequence number, chain ID) from the client if not provided.
 func (b *Builder) Build(ctx context.Context, client aptos.Client) (*aptos.RawTransaction, error) {
@@ -213,38 +235,14 @@ func (b *Builder) Build(ctx context.Context, client aptos.Client) (*aptos.RawTra
 		return nil, err
 	}
 
-	// Build transaction options
-	var opts []aptos.TransactionOption
-
-	if b.maxGasAmount != nil {
-		opts = append(opts, aptos.WithMaxGas(*b.maxGasAmount))
+	if err := b.checkRawTransaction(); err != nil {
+		return nil, err
 	}
-
-	if b.gasUnitPrice != nil {
-		opts = append(opts, aptos.WithGasPrice(*b.gasUnitPrice))
-	}
-
-	if b.sequenceNum != nil {
-		opts = append(opts, aptos.WithSequenceNumber(*b.sequenceNum))
-	}
-
-	if b.expiration != nil {
-		opts = append(opts, aptos.WithExpiration(*b.expiration))
-	}
-
-	if b.estimateGas {
-		if b.prioritizedGas {
-			opts = append(opts, aptos.WithPrioritizedGas())
-		} else {
-			opts = append(opts, aptos.WithGasEstimation())
-		}
-	}
-
 	if b.simulateBeforeSubmit {
-		opts = append(opts, aptos.WithSimulation())
+		return nil, errors.New("SimulateFirst has no effect on Build: use client.SimulateTransaction, or pass Options to client.SignAndSubmitTransaction")
 	}
 
-	return client.BuildTransaction(ctx, *b.sender, b.payload, opts...)
+	return client.BuildTransaction(ctx, *b.sender, b.payload, b.Options()...)
 }
 
 // BuildOffline constructs a RawTransaction without contacting a node, e.g. for
@@ -256,6 +254,9 @@ func (b *Builder) Build(ctx context.Context, client aptos.Client) (*aptos.RawTra
 // epoch; any Expiration / ExpirationTimestamp setting is ignored.
 func (b *Builder) BuildOffline(chainID uint8, expirationTimestampSecs uint64) (*aptos.RawTransaction, error) {
 	if err := b.Validate(); err != nil {
+		return nil, err
+	}
+	if err := b.checkRawTransaction(); err != nil {
 		return nil, err
 	}
 	if b.sequenceNum == nil {
@@ -284,7 +285,8 @@ func (b *Builder) BuildOffline(chainID uint8, expirationTimestampSecs uint64) (*
 }
 
 // Options returns TransactionOptions derived from this builder's configuration.
-// Useful when you want to use the builder's configuration with client.BuildTransaction directly.
+// Useful when you want to use the builder's configuration with client.BuildTransaction or
+// client.SignAndSubmitTransaction directly.
 func (b *Builder) Options() []aptos.TransactionOption {
 	var opts []aptos.TransactionOption
 
@@ -309,6 +311,12 @@ func (b *Builder) Options() []aptos.TransactionOption {
 	}
 	if b.simulateBeforeSubmit {
 		opts = append(opts, aptos.WithSimulation())
+	}
+	if b.IsMultiAgent() {
+		opts = append(opts, aptos.WithSecondarySigners(b.secondarySigners...))
+	}
+	if b.IsFeePayer() {
+		opts = append(opts, aptos.WithFeePayer(*b.feePayer))
 	}
 
 	return opts

@@ -7,20 +7,20 @@
 //
 // For a simple sponsored transaction:
 //
-//	// Sender creates and signs the transaction
-//	rawTxn, _ := client.BuildTransaction(ctx, sender.Address(), payload,
-//	    aptos.WithFeePayer(aptos.AccountZero), // Placeholder for sponsor
-//	)
+//	result, _ := sponsored.SignAndSubmitSponsoredTransaction(ctx, client, sender, sponsor, payload)
 //
-//	// Sender signs
-//	signingMsg, _ := sponsored.SigningMessage(rawTxn, nil, sponsorAddr)
+// If the sender and the sponsor sign separately:
+//
+//	// Sender creates and signs the transaction
+//	txn, _ := sponsored.BuildFeePayerTransaction(ctx, client, sender.Address(), sponsorAddr, payload)
+//	signingMsg, _ := txn.SigningMessage()
 //	senderAuth, _ := sender.Sign(signingMsg)
 //
 //	// Sponsor signs (could be on different server)
 //	sponsorAuth, _ := sponsor.Sign(signingMsg)
 //
 //	// Combine signatures and submit
-//	signedTxn := sponsored.NewFeePayerTransaction(rawTxn, senderAuth, sponsorAuth, sponsorAddr)
+//	signedTxn, _ := txn.Sign(senderAuth, nil, sponsorAuth)
 //	result, _ := client.SubmitTransaction(ctx, signedTxn)
 //
 // # Gas Station Integration
