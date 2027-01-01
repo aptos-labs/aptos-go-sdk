@@ -127,15 +127,22 @@ func verifyFeePayer(rawTxn *RawTransaction, auth *FeePayerTransactionAuthenticat
 }
 
 // TransactionPrefix is a cached hash prefix for taking transaction hashes
-var TransactionPrefix *[]byte
+//
+// It is set at startup, and must not be changed while transactions are hashed.
+var TransactionPrefix = transactionPrefix()
+
+func transactionPrefix() *[]byte {
+	hash := Sha3256Hash([][]byte{[]byte("APTOS::Transaction")})
+	return &hash
+}
 
 // Hash takes the hash of the SignedTransaction
 //
 // Note: At the moment, this assumes that the transaction is a UserTransaction
 func (txn *SignedTransaction) Hash() (string, error) {
-	if TransactionPrefix == nil {
-		hash := Sha3256Hash([][]byte{[]byte("APTOS::Transaction")})
-		TransactionPrefix = &hash
+	prefix := TransactionPrefix
+	if prefix == nil {
+		prefix = transactionPrefix()
 	}
 
 	txnBytes, err := bcs.Serialize(txn)
@@ -146,7 +153,7 @@ func (txn *SignedTransaction) Hash() (string, error) {
 	// Transaction signature is defined as, the domain separated prefix based on struct (Transaction)
 	// Then followed by the type of the transaction for the enum, UserTransaction is 0
 	// Then followed by BCS encoded bytes of the signed transaction
-	hashBytes := Sha3256Hash([][]byte{*TransactionPrefix, {byte(UserTransactionVariant)}, txnBytes})
+	hashBytes := Sha3256Hash([][]byte{*prefix, {byte(UserTransactionVariant)}, txnBytes})
 	return BytesToHex(hashBytes), nil
 }
 

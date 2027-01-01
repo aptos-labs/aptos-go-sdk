@@ -8,12 +8,16 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"net/http"
 	"net/http/cookiejar"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/aptos-labs/aptos-go-sdk/api"
@@ -40,7 +44,7 @@ const ContentTypeAptosViewFunctionBcs = "application/x.aptos.view_function+bcs"
 type NodeClient struct {
 	client     *http.Client      // HTTP client to use for requests
 	baseUrl    *url.URL          // Base URL of the node e.g. https://fullnode.testnet.aptoslabs.com/v1
-	chainId    uint8             // Chain ID of the network e.g. 2 for Testnet
+	chainId    atomic.Uint32     // Chain ID of the network e.g. 2 for Testnet, 0 if not fetched yet
 	headers    map[string]string // Headers to be added to every transaction
 	headersMux sync.RWMutex      // Mutex to protect concurrent access to headers
 }
@@ -67,12 +71,13 @@ func NewNodeClientWithHttpClient(rpcUrl string, chainId uint8, client *http.Clie
 	if err != nil {
 		return nil, fmt.Errorf("failed to parse RPC url '%s': %w", rpcUrl, err)
 	}
-	return &NodeClient{
+	rc := &NodeClient{
 		client:  client,
 		baseUrl: baseUrl,
-		chainId: chainId,
 		headers: make(map[string]string),
-	}, nil
+	}
+	rc.chainId.Store(uint32(chainId))
+	return rc, nil
 }
 
 // SetTimeout adjusts the HTTP client timeout
@@ -108,7 +113,7 @@ func (rc *NodeClient) Info() (NodeInfo, error) {
 	}
 
 	// Cache the ChainId for later calls, because performance
-	rc.chainId = info.ChainId
+	rc.chainId.Store(uint32(info.ChainId))
 	return info, err
 }
 
@@ -308,22 +313,22 @@ func (rc *NodeClient) getBlockCommon(restUrl *url.URL, withTransactions bool) (*
 	numTransactions := block.LastVersion - block.FirstVersion + 1
 	retrievedTransactions := uint64(len(block.Transactions))
 
-	// Transaction is always not pending, so it will never be nil
-	cursor := block.Transactions[len(block.Transactions)-1].Version()
-
 	// TODO: I maybe should pull these concurrently, but not for now
 	for retrievedTransactions < numTransactions {
+		cursor := block.FirstVersion + retrievedTransactions
 		numToPull := numTransactions - retrievedTransactions
 		transactions, innerError := rc.Transactions(&cursor, &numToPull)
 		if innerError != nil {
 			// We will still return the block, since we did so much work for it
 			return block, innerError
 		}
+		if len(transactions) == 0 {
+			return block, fmt.Errorf("block %d is missing transactions from version %d", block.BlockHeight, cursor)
+		}
 
 		// Add transactions to the list
 		block.Transactions = append(block.Transactions, transactions...)
 		retrievedTransactions = uint64(len(block.Transactions))
-		cursor = block.Transactions[len(block.Transactions)-1].Version()
 	}
 	return block, nil
 }
@@ -344,82 +349,156 @@ func getTransactionPollOptions(defaultPeriod, defaultTimeout time.Duration, opti
 	return period, timeout, nil
 }
 
-// PollForTransaction waits up to 10 seconds for a transaction to be done, polling at 10Hz
-// Accepts options PollPeriod and PollTimeout which should wrap time.Duration values.
-// Not just a degenerate case of PollForTransactions, it may return additional information for the single transaction polled.
-func (rc *NodeClient) PollForTransaction(hash string, options ...any) (*api.UserTransaction, error) {
-	// Wait for the transaction to be done
-	txn, err := rc.WaitTransactionByHash(hash)
-	if err == nil && txn.Type == api.TransactionVariantUser {
-		return txn.UserTransaction()
-	}
+// maxPollBackoff limits the time between polls while the node is returning errors
+const maxPollBackoff = 2 * time.Second
 
-	// Poll for the transaction to be done
+// finalPollTimeout limits the last poll, which starts when the time to wait is over
+const finalPollTimeout = time.Second
+
+// isRetryablePollError tells if an error while polling a transaction can go away by itself. Notably, the node returns a
+// 404 until it has seen the transaction.
+func isRetryablePollError(err error) bool {
+	var httpErr *HttpError
+	if !errors.As(err, &httpErr) {
+		// No usable response e.g. a connection error
+		return true
+	}
+	switch httpErr.StatusCode {
+	case http.StatusNotFound, http.StatusRequestTimeout, http.StatusTooManyRequests:
+		return true
+	default:
+		return httpErr.StatusCode >= http.StatusInternalServerError
+	}
+}
+
+// transactionPoller keeps the state of polling for transactions until a deadline
+type transactionPoller struct {
+	rc       *NodeClient
+	deadline time.Time
+	period   time.Duration
+	backoff  time.Duration // Time to wait before the next poll
+	final    bool          // The time is over, this is the last poll
+	lastErr  error         // The last error returned by the node
+}
+
+func (rc *NodeClient) newTransactionPoller(options ...any) (*transactionPoller, error) {
 	period, timeout, err := getTransactionPollOptions(100*time.Millisecond, 10*time.Second, options...)
 	if err != nil {
 		return nil, err
 	}
+	return &transactionPoller{rc: rc, deadline: time.Now().Add(timeout), period: period, backoff: period}, nil
+}
 
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+// poll fetches a transaction. It returns nil if it is not committed yet, and an error if polling can't succeed.
+func (p *transactionPoller) poll(endpoint string, hash string) (*api.Transaction, error) {
+	deadline := p.deadline
+	if p.final {
+		deadline = time.Now().Add(finalPollTimeout)
+	}
+	ctx, cancel := context.WithDeadline(context.Background(), deadline)
 	defer cancel()
 
-	ticker := time.NewTicker(period)
-	defer ticker.Stop()
+	txn, err := getWithContext[*api.Transaction](ctx, p.rc, p.rc.baseUrl.JoinPath(endpoint, hash).String())
+	if err != nil {
+		if !isRetryablePollError(err) {
+			return nil, fmt.Errorf("get transaction api err: %w", err)
+		}
+		// Our own deadline says nothing about why the transaction isn't there, keep the earlier error if there is one
+		if ctx.Err() == nil || p.lastErr == nil {
+			p.lastErr = err
+		}
+		var httpErr *HttpError
+		if !errors.As(err, &httpErr) || httpErr.StatusCode != http.StatusNotFound {
+			p.backoff = max(p.period, min(2*p.backoff, maxPollBackoff))
+		}
+		return nil, nil //nolint:nilnil // documented
+	}
+	p.backoff = p.period
+	p.lastErr = nil
+	if txn == nil || txn.Type == api.TransactionVariantPending {
+		return nil, nil //nolint:nilnil // documented
+	}
+	return txn, nil
+}
 
+// sleep waits until the next poll, and returns false if there is none
+func (p *transactionPoller) sleep() bool {
+	if p.final {
+		return false
+	}
+	remaining := time.Until(p.deadline)
+	p.final = remaining <= p.backoff
+	time.Sleep(min(p.backoff, remaining))
+	return true
+}
+
+func (p *transactionPoller) timeoutError(name string, hashes ...string) error {
+	if p.lastErr != nil {
+		return fmt.Errorf("%s timeout, transaction %s is not known to be committed: %w", name, strings.Join(hashes, ", "), p.lastErr)
+	}
+	return fmt.Errorf("%s timeout, transaction %s is still pending", name, strings.Join(hashes, ", "))
+}
+
+// PollForTransaction waits up to 10 seconds for a transaction to be done, polling at 10Hz
+// Accepts options PollPeriod and PollTimeout which should wrap time.Duration values.
+// Not just a degenerate case of PollForTransactions, it may return additional information for the single transaction polled.
+//
+// Errors that can go away by themselves, such as 429s, 5xxs, and connection errors, are retried until the timeout. Any
+// other error is returned right away.
+//
+// Note that after a timeout, the transaction may still be committed until it expires.
+func (rc *NodeClient) PollForTransaction(hash string, options ...any) (*api.UserTransaction, error) {
+	poller, err := rc.newTransactionPoller(options...)
+	if err != nil {
+		return nil, err
+	}
+
+	// Start with a request that the node holds for a while, if the transaction is pending
+	endpoint := "transactions/wait_by_hash"
 	for {
-		select {
-		case <-ctx.Done():
-			return nil, errors.New("PollForTransaction timeout")
-		case <-ticker.C:
-			txn, err := rc.TransactionByHash(hash)
-			if err != nil {
-				continue
-			}
-			switch txn.Type {
-			case api.TransactionVariantPending:
-				// not done yet!
-				continue
-			case api.TransactionVariantUser:
-				// done!
-				slog.Debug("txn done", "hash", hash)
-				return txn.UserTransaction()
-			}
+		txn, err := poller.poll(endpoint, hash)
+		if err != nil {
+			return nil, err
+		}
+		if txn != nil {
+			slog.Debug("txn done", "hash", hash)
+			return txn.UserTransaction()
+		}
+		endpoint = "transactions/by_hash"
+		if !poller.sleep() {
+			return nil, poller.timeoutError("PollForTransaction", hash)
 		}
 	}
 }
 
 // PollForTransactions waits up to 10 seconds for transactions to be done, polling at 10Hz
 // Accepts options PollPeriod and PollTimeout which should wrap time.Duration values.
+//
+// Errors are handled as in [NodeClient.PollForTransaction].
 func (rc *NodeClient) PollForTransactions(txnHashes []string, options ...any) error {
-	period, timeout, err := getTransactionPollOptions(100*time.Millisecond, 10*time.Second, options...)
+	poller, err := rc.newTransactionPoller(options...)
 	if err != nil {
 		return err
 	}
-	hashSet := make(map[string]bool, len(txnHashes))
-	for _, hash := range txnHashes {
-		hashSet[hash] = true
-	}
-	start := time.Now()
-	deadline := start.Add(timeout)
-	for len(hashSet) > 0 {
-		if time.Now().After(deadline) {
-			return errors.New("PollForTransactions timeout")
+
+	pending := slices.Clone(txnHashes)
+	for len(pending) > 0 {
+		if !poller.sleep() {
+			return poller.timeoutError("PollForTransactions", pending...)
 		}
-		time.Sleep(period)
-		for _, hash := range txnHashes {
-			if !hashSet[hash] {
-				// already done
-				continue
+		remaining := pending[:0]
+		for _, hash := range pending {
+			txn, err := poller.poll("transactions/by_hash", hash)
+			if err != nil {
+				return err
 			}
-			txn, err := rc.TransactionByHash(hash)
-			if err == nil {
-				if txn.Type != api.TransactionVariantPending {
-					// done!
-					delete(hashSet, hash)
-					slog.Debug("txn done", "hash", hash)
-				}
+			if txn == nil {
+				remaining = append(remaining, hash)
+			} else {
+				slog.Debug("txn done", "hash", hash)
 			}
 		}
+		pending = remaining
 	}
 	return nil
 }
@@ -444,12 +523,11 @@ func (rc *NodeClient) Transactions(start *uint64, limit *uint64) ([]*api.Committ
 		if len(*txns) == 0 {
 			return 0, false
 		}
-		txn := (*txns)[len(*txns)-1]
-		v := txn.Version()
-		if v == 0 {
-			return 0, false
+		first := (*txns)[0].Version()
+		for _, txn := range *txns {
+			first = min(first, txn.Version())
 		}
-		return v - 1, true
+		return first, true
 	}, func(start *uint64, limit *uint64) ([]*api.CommittedTransaction, error) {
 		return rc.transactionsInner(start, limit)
 	})
@@ -465,12 +543,14 @@ func (rc *NodeClient) AccountTransactions(account AccountAddress, start *uint64,
 		if len(*txns) == 0 {
 			return 0, false
 		}
-		// It will always be a UserTransaction, no other type will come from the API
-		userTxn, _ := (*txns)[0].UserTransaction()
-		if userTxn.SequenceNumber == 0 {
-			return 0, false
+		first := uint64(math.MaxUint64)
+		for _, txn := range *txns {
+			// It will always be a UserTransaction, no other type will come from the API
+			if userTxn, err := txn.UserTransaction(); err == nil {
+				first = min(first, userTxn.SequenceNumber)
+			}
 		}
-		return userTxn.SequenceNumber - 1, true
+		return first, first != math.MaxUint64
 	}, func(start *uint64, limit *uint64) ([]*api.CommittedTransaction, error) {
 		return rc.accountTransactionsInner(account, start, limit)
 	})
@@ -498,76 +578,7 @@ func (rc *NodeClient) EventsByHandle(
 
 	baseUrl := rc.baseUrl.JoinPath(basePath)
 
-	const eventsPageSize = 100
-	var effectiveLimit uint64
-	if limit == nil {
-		effectiveLimit = eventsPageSize
-	} else {
-		effectiveLimit = *limit
-	}
-
-	if effectiveLimit <= eventsPageSize {
-		params := url.Values{}
-		if start != nil {
-			params.Set("start", strconv.FormatUint(*start, 10))
-		}
-		params.Set("limit", strconv.FormatUint(effectiveLimit, 10))
-
-		requestUrl := *baseUrl
-		requestUrl.RawQuery = params.Encode()
-
-		data, err := Get[[]*api.Event](rc, requestUrl.String())
-		if err != nil {
-			return nil, fmt.Errorf("get events api err: %w", err)
-		}
-		return data, nil
-	}
-
-	pages := (effectiveLimit + eventsPageSize - 1) / eventsPageSize
-	channels := make([]chan ConcResponse[[]*api.Event], pages)
-
-	for i := range pages {
-		channels[i] = make(chan ConcResponse[[]*api.Event], 1)
-		var pageStart *uint64
-		if start != nil {
-			value := *start + (i * eventsPageSize)
-			pageStart = &value
-		}
-		pageLimit := min(eventsPageSize, effectiveLimit-(i*eventsPageSize))
-
-		go fetch(func() ([]*api.Event, error) {
-			params := url.Values{}
-			if pageStart != nil {
-				params.Set("start", strconv.FormatUint(*pageStart, 10))
-			}
-			params.Set("limit", strconv.FormatUint(pageLimit, 10))
-
-			requestUrl := *baseUrl
-			requestUrl.RawQuery = params.Encode()
-
-			events, err := Get[[]*api.Event](rc, requestUrl.String())
-			if err != nil {
-				return nil, fmt.Errorf("get events api err: %w", err)
-			}
-			return events, nil
-		}, channels[i])
-	}
-
-	events := make([]*api.Event, 0, effectiveLimit)
-	for i, ch := range channels {
-		response := <-ch
-		if response.Err != nil {
-			return nil, response.Err
-		}
-		events = append(events, response.Result...)
-		close(channels[i])
-	}
-
-	sort.Slice(events, func(i, j int) bool {
-		return events[i].SequenceNumber < events[j].SequenceNumber
-	})
-
-	return events, nil
+	return rc.eventsPaged(baseUrl, start, limit)
 }
 
 // EventsByCreationNumber retrieves events by creation number for a given account.
@@ -589,69 +600,74 @@ func (rc *NodeClient) EventsByCreationNumber(
 
 	baseUrl := rc.baseUrl.JoinPath(basePath)
 
+	return rc.eventsPaged(baseUrl, start, limit)
+}
+
+// eventsPage fetches a single page of events
+func (rc *NodeClient) eventsPage(baseUrl *url.URL, start *uint64, limit uint64) ([]*api.Event, error) {
+	params := url.Values{}
+	if start != nil {
+		params.Set("start", strconv.FormatUint(*start, 10))
+	}
+	params.Set("limit", strconv.FormatUint(limit, 10))
+
+	requestUrl := *baseUrl
+	requestUrl.RawQuery = params.Encode()
+
+	events, err := Get[[]*api.Event](rc, requestUrl.String())
+	if err != nil {
+		return nil, fmt.Errorf("get events api err: %w", err)
+	}
+	return events, nil
+}
+
+// eventsPaged fetches events, in concurrent pages if the limit is greater than the page size
+func (rc *NodeClient) eventsPaged(baseUrl *url.URL, start *uint64, limit *uint64) ([]*api.Event, error) {
 	const eventsPageSize = 100
-	var effectiveLimit uint64
-	if limit == nil {
-		effectiveLimit = eventsPageSize
-	} else {
+	effectiveLimit := uint64(eventsPageSize)
+	if limit != nil {
 		effectiveLimit = *limit
 	}
 
 	if effectiveLimit <= eventsPageSize {
-		params := url.Values{}
-		if start != nil {
-			params.Set("start", strconv.FormatUint(*start, 10))
-		}
-		params.Set("limit", strconv.FormatUint(effectiveLimit, 10))
+		return rc.eventsPage(baseUrl, start, effectiveLimit)
+	}
 
-		requestUrl := *baseUrl
-		requestUrl.RawQuery = params.Encode()
-
-		data, err := Get[[]*api.Event](rc, requestUrl.String())
-		if err != nil {
-			return nil, fmt.Errorf("get events api err: %w", err)
+	events := make([]*api.Event, 0)
+	var firstEvent uint64
+	if start != nil {
+		firstEvent = *start
+	} else {
+		// The position of the most recent events isn't known, so the last page has to be pulled first
+		latest, err := rc.eventsPage(baseUrl, nil, eventsPageSize)
+		if err != nil || len(latest) == 0 {
+			return latest, err
 		}
-		return data, nil
+		events = latest
+		firstSequenceNumber := latest[0].SequenceNumber
+		for _, event := range latest {
+			firstSequenceNumber = min(firstSequenceNumber, event.SequenceNumber)
+		}
+		firstEvent, effectiveLimit = previousRange(firstSequenceNumber, effectiveLimit-min(effectiveLimit, uint64(len(latest))))
 	}
 
 	pages := (effectiveLimit + eventsPageSize - 1) / eventsPageSize
 	channels := make([]chan ConcResponse[[]*api.Event], pages)
-
 	for i := range pages {
 		channels[i] = make(chan ConcResponse[[]*api.Event], 1)
-		var pageStart *uint64
-		if start != nil {
-			value := *start + (i * eventsPageSize)
-			pageStart = &value
-		}
-		pageLimit := min(eventsPageSize, effectiveLimit-(i*eventsPageSize))
-
+		pageStart := firstEvent + i*eventsPageSize
+		pageLimit := min(eventsPageSize, effectiveLimit-i*eventsPageSize)
 		go fetch(func() ([]*api.Event, error) {
-			params := url.Values{}
-			if pageStart != nil {
-				params.Set("start", strconv.FormatUint(*pageStart, 10))
-			}
-			params.Set("limit", strconv.FormatUint(pageLimit, 10))
-
-			requestUrl := *baseUrl
-			requestUrl.RawQuery = params.Encode()
-
-			events, err := Get[[]*api.Event](rc, requestUrl.String())
-			if err != nil {
-				return nil, fmt.Errorf("get events api err: %w", err)
-			}
-			return events, nil
+			return rc.eventsPage(baseUrl, &pageStart, pageLimit)
 		}, channels[i])
 	}
 
-	events := make([]*api.Event, 0, effectiveLimit)
-	for i, ch := range channels {
+	for _, ch := range channels {
 		response := <-ch
 		if response.Err != nil {
 			return nil, response.Err
 		}
 		events = append(events, response.Result...)
-		close(channels[i])
 	}
 
 	sort.Slice(events, func(i, j int) bool {
@@ -661,13 +677,19 @@ func (rc *NodeClient) EventsByCreationNumber(
 	return events, nil
 }
 
+// previousRange gives the range of up to count items right before first, stopping at 0
+func previousRange(first uint64, count uint64) (uint64, uint64) {
+	count = min(first, count)
+	return first - count, count
+}
+
 // handleTransactions is a helper function for fetching transactions
 //
 // It will fetch the transactions from the node in a single request if possible, otherwise it will fetch them concurrently.
 func (rc *NodeClient) handleTransactions(
 	start *uint64,
 	limit *uint64,
-	getNext func(txns *[]*api.CommittedTransaction) (nextStart uint64, ok bool),
+	getFirst func(txns *[]*api.CommittedTransaction) (first uint64, ok bool),
 	getTxns func(start *uint64, limit *uint64) ([]*api.CommittedTransaction, error),
 ) ([]*api.CommittedTransaction, error) {
 	// Can only pull everything in parallel if a start and a limit is handled
@@ -688,11 +710,14 @@ func (rc *NodeClient) handleTransactions(
 			return txns, nil
 		}
 
-		newStart, hasPrev := getNext(&txns)
-		if !hasPrev {
+		first, ok := getFirst(&txns)
+		if !ok {
 			return txns, nil
 		}
-		newLength := actualLimit - numTxns
+		newStart, newLength := previousRange(first, actualLimit-numTxns)
+		if newLength == 0 {
+			return txns, nil
+		}
 		extra, err := rc.transactionsConcurrent(newStart, newLength, getTxns)
 		if err != nil {
 			return nil, err
@@ -800,6 +825,9 @@ func (rc *NodeClient) accountTransactionsInner(account AccountAddress, start *ui
 }
 
 // SubmitTransaction submits a signed transaction to the network
+//
+// If the outcome is ambiguous, for example because the connection was lost, it looks up the transaction by its hash. If
+// the node doesn't know the transaction either, it returns an [UnknownSubmissionError] with the hash.
 func (rc *NodeClient) SubmitTransaction(signedTxn *SignedTransaction) (*api.SubmitTransactionResponse, error) {
 	sblob, err := bcs.Serialize(signedTxn)
 	if err != nil {
@@ -812,7 +840,19 @@ func (rc *NodeClient) SubmitTransaction(signedTxn *SignedTransaction) (*api.Subm
 	au := rc.baseUrl.JoinPath("transactions")
 	data, err := Post[*api.SubmitTransactionResponse](rc, au.String(), ContentTypeAptosSignedTxnBcs, bodyReader)
 	if err != nil {
-		return nil, fmt.Errorf("submit transaction api err: %w", err)
+		err = fmt.Errorf("submit transaction api err: %w", err)
+		if !isAmbiguousSubmitError(err) {
+			return nil, err
+		}
+		hash, hashErr := signedTxn.Hash()
+		if hashErr != nil {
+			return nil, errors.Join(err, hashErr)
+		}
+		txn := rc.lookupSubmitted(hash)
+		if txn == nil {
+			return nil, &UnknownSubmissionError{Hashes: []string{hash}, Err: err}
+		}
+		return submitResponseFromTransaction(txn, hash, signedTxn), nil
 	}
 	return data, nil
 }
@@ -821,6 +861,8 @@ func (rc *NodeClient) SubmitTransaction(signedTxn *SignedTransaction) (*api.Subm
 //
 // It will return the responses in the same order as the input transactions that failed.  If the response is empty, then
 // all transactions succeeded.
+//
+// Ambiguous outcomes are handled as in [NodeClient.SubmitTransaction].
 func (rc *NodeClient) BatchSubmitTransaction(signedTxns []*SignedTransaction) (*api.BatchSubmitTransactionResponse, error) {
 	for i, txn := range signedTxns {
 		if err := txn.CheckSize(); err != nil {
@@ -835,7 +877,18 @@ func (rc *NodeClient) BatchSubmitTransaction(signedTxns []*SignedTransaction) (*
 	au := rc.baseUrl.JoinPath("transactions/batch")
 	response, err := Post[*api.BatchSubmitTransactionResponse](rc, au.String(), ContentTypeAptosSignedTxnBcs, bodyReader)
 	if err != nil {
-		return nil, fmt.Errorf("submit transaction api err: %w", err)
+		err = fmt.Errorf("submit transaction api err: %w", err)
+		if !isAmbiguousSubmitError(err) {
+			return nil, err
+		}
+		unknown, hashErr := rc.lookupUnsubmitted(signedTxns)
+		if hashErr != nil {
+			return nil, errors.Join(err, hashErr)
+		}
+		if len(unknown) > 0 {
+			return nil, &UnknownSubmissionError{Hashes: unknown, Err: err}
+		}
+		return &api.BatchSubmitTransactionResponse{}, nil
 	}
 	return response, nil
 }
@@ -934,7 +987,8 @@ func (rc *NodeClient) simulateTransactionInner(signedTxn *SignedTransaction, opt
 
 // GetChainId gets the chain ID of the network
 func (rc *NodeClient) GetChainId() (uint8, error) {
-	if rc.chainId == 0 {
+	chainId, ok := rc.cachedChainId()
+	if !ok {
 		// Calling Info will cache the ChainId
 		info, err := rc.Info()
 		if err != nil {
@@ -942,7 +996,13 @@ func (rc *NodeClient) GetChainId() (uint8, error) {
 		}
 		return info.ChainId, nil
 	}
-	return rc.chainId, nil
+	return chainId, nil
+}
+
+// cachedChainId gives the chain ID, if it was configured or fetched before
+func (rc *NodeClient) cachedChainId() (uint8, bool) {
+	chainId := rc.chainId.Load()
+	return uint8(chainId), chainId != 0 //nolint:gosec // only ever stored from a uint8
 }
 
 // BuildTransaction builds a raw transaction for signing for a single signer
@@ -1097,7 +1157,8 @@ func (rc *NodeClient) buildTransactionInner(
 	// Fetch ChainId which may be cached
 	var chainIdErrChannel chan error
 	if !haveChainId {
-		if rc.chainId == 0 {
+		cachedChainId, ok := rc.cachedChainId()
+		if !ok {
 			chainIdErrChannel = make(chan error, 1)
 			go func() {
 				chain, innerErr := rc.GetChainId()
@@ -1110,7 +1171,7 @@ func (rc *NodeClient) buildTransactionInner(
 				close(chainIdErrChannel)
 			}()
 		} else {
-			chainId = rc.chainId
+			chainId = cachedChainId
 		}
 	}
 
@@ -1282,8 +1343,13 @@ func (rc *NodeClient) setHeaders(req *http.Request) {
 
 // Get makes a GET request to the endpoint and parses the response into the given type with JSON
 func Get[T any](rc *NodeClient, getUrl string) (T, error) {
+	return getWithContext[T](context.Background(), rc, getUrl)
+}
+
+// getWithContext is [Get], with a context to limit the time the request takes
+func getWithContext[T any](ctx context.Context, rc *NodeClient, getUrl string) (T, error) {
 	var out T
-	req, err := http.NewRequest(http.MethodGet, getUrl, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, getUrl, nil)
 	if err != nil {
 		return out, err
 	}

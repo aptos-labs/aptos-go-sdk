@@ -16,6 +16,11 @@ adheres to the format set out by [Keep a Changelog](https://keepachangelog.com/e
 - [`Fix`] `FungibleAssetTransferPayload` and `FungibleAssetClient.Transfer` no longer pass the metadata address, which `0x1::fungible_asset::transfer` does not take
 - [`Fix`] `EntryFunctionFromAbi` / `EntryFunctionWithArgs` use the type arguments for generic parameters, instead of the types of the other parameters (or overflowing the stack)
 - [`Fix`] `CompatibilityMode` encodes `Option<address>`, `Option<Object<T>>`, and nested options correctly, and rejects truncated or trailing bytes
+- [`Fix`] `BuildTransactions` and the `BuildSignAndSubmitTransactions` functions return the `Id` of the payload, no longer skip a sequence number if a transaction could not be built, no longer block the producer if the account can't be fetched (every payload gets the error), and return an error for an unknown payload type
+- [`Fix`] `Transactions`, `AccountTransactions`, `EventsByHandle`, and `EventsByCreationNumber` without a start and with a limit over 100 return the latest items, without duplicates or gaps. `BlockByHeight` and `BlockByVersion` return every transaction of a large block once
+- [`Fix`] `SubmitTransaction` and `BatchSubmitTransaction` look up the hash if the outcome is ambiguous (connection error, 408, or 5xx), and return the new `UnknownSubmissionError` with the hash if the transaction isn't found
+- [`Fix`] `PollForTransaction`, `PollForTransactions`, and `WaitForTransaction` respect `PollTimeout` while a request is in progress, return 4xx errors other than 404, 408, and 429 right away, and report the hash and last error on a timeout
+- [`Fix`] Fix data races in the cached chain ID of `NodeClient` and in `SignedTransaction.Hash`
 
 # v1.16.0 (12/29/2026)
 

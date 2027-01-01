@@ -59,19 +59,24 @@ func (client *Client) BuildTransactions(sender AccountAddress, payloads chan Tra
 func (rc *NodeClient) BuildTransactions(sender AccountAddress, payloads chan TransactionBuildPayload, responses chan TransactionBuildResponse, setSequenceNumber chan uint64, options ...any) {
 	// Initialize state
 	defer close(responses)
-	account, err := rc.Account(sender)
+	snt, err := rc.accountSequenceNumber(sender)
 	if err != nil {
-		responses <- TransactionBuildResponse{Err: err}
-		return
+		// Nothing can be built, but the producer must not be left blocked on a channel that nobody reads
+		for {
+			select {
+			case payload, ok := <-payloads:
+				if !ok {
+					return
+				}
+				responses <- TransactionBuildResponse{Id: payload.Id, Err: err}
+			case <-setSequenceNumber:
+			}
+		}
 	}
-	sequenceNumber, err := account.SequenceNumber()
-	if err != nil {
-		responses <- TransactionBuildResponse{Err: err}
-		return
-	}
-	snt := sequenceNumber
+
+	// Copy the options, to not write to the backing array of the caller
 	optionsLast := len(options)
-	options = append(options, SequenceNumber(0))
+	options = append(options[:optionsLast:optionsLast], SequenceNumber(0))
 
 	for {
 		select {
@@ -80,28 +85,25 @@ func (rc *NodeClient) BuildTransactions(sender AccountAddress, payloads chan Tra
 			if !ok {
 				return
 			}
+			options[optionsLast] = SequenceNumber(snt)
+
+			var txn RawTransactionImpl
+			var err error
 			switch payload.Type {
 			case TransactionSubmissionTypeSingle:
-				options[optionsLast] = SequenceNumber(snt)
-				snt++
-				txnResponse, err := rc.BuildTransaction(sender, payload.Inner, options...)
-				if err != nil {
-					responses <- TransactionBuildResponse{Err: err}
-				} else {
-					responses <- TransactionBuildResponse{Response: txnResponse}
-				}
+				txn, err = rc.BuildTransaction(sender, payload.Inner, options...)
 			case TransactionSubmissionTypeMultiAgent:
-				options[optionsLast] = SequenceNumber(snt)
-				snt++
-				txnResponse, err := rc.BuildTransactionMultiAgent(sender, payload.Inner, options...)
-				if err != nil {
-					responses <- TransactionBuildResponse{Err: err}
-				} else {
-					responses <- TransactionBuildResponse{Response: txnResponse}
-				}
+				txn, err = rc.BuildTransactionMultiAgent(sender, payload.Inner, options...)
 			default:
-				// Skip the payload
+				err = fmt.Errorf("unknown transaction submission type %d", payload.Type)
 			}
+			if err != nil {
+				// The sequence number is still unused, skipping it would block all later transactions
+				responses <- TransactionBuildResponse{Id: payload.Id, Err: err}
+				continue
+			}
+			snt++
+			responses <- TransactionBuildResponse{Id: payload.Id, Response: txn}
 		case newSequenceNumber := <-setSequenceNumber:
 			// This can be used to update the sequence number at anytime
 			snt = newSequenceNumber
@@ -114,6 +116,15 @@ func (rc *NodeClient) BuildTransactions(sender AccountAddress, payloads chan Tra
 // closes output chan `responses` when input chan `signedTxns` is closed.
 func (client *Client) SubmitTransactions(requests chan TransactionSubmissionRequest, responses chan TransactionSubmissionResponse) {
 	client.nodeClient.SubmitTransactions(requests, responses)
+}
+
+// accountSequenceNumber fetches the next sequence number of an account
+func (rc *NodeClient) accountSequenceNumber(address AccountAddress) (uint64, error) {
+	account, err := rc.Account(address)
+	if err != nil {
+		return 0, err
+	}
+	return account.SequenceNumber()
 }
 
 // SubmitTransactions consumes signed transactions, submits to aptos-node, yields responses.
