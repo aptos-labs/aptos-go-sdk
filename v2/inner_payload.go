@@ -48,14 +48,13 @@ func (p *TransactionInnerPayload) payloadType() string {
 
 // wrapOrderless wraps an entry-function or script payload in a
 // TransactionInnerPayload carrying the replay-protection nonce. A payload that
-// is already a TransactionInnerPayload is returned unchanged (with its nonce
-// set if not already present) to avoid double-wrapping.
+// is already a TransactionInnerPayload is not wrapped again: the result is a copy
+// with the given nonce, so that the caller's payload can be reused with another.
 func wrapOrderless(payload Payload, nonce *uint64) Payload {
 	if inner, ok := payload.(*TransactionInnerPayload); ok {
-		if inner.ReplayProtectionNonce == nil {
-			inner.ReplayProtectionNonce = nonce
-		}
-		return inner
+		withNonce := *inner
+		withNonce.ReplayProtectionNonce = nonce
+		return &withNonce
 	}
 	return &TransactionInnerPayload{
 		Executable:            payload,

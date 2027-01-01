@@ -1529,3 +1529,35 @@ func TestDeserializeScriptArg_UnknownVariant(t *testing.T) {
 	assert.Error(t, des.Error())
 	assert.Contains(t, des.Error().Error(), "unknown script argument variant")
 }
+
+func TestScriptArg_BigIntsAndSerialized(t *testing.T) {
+	t.Parallel()
+	u256 := new(big.Int).Lsh(big.NewInt(1), 255)
+	tests := map[string]struct {
+		arg  any
+		want []byte
+	}{
+		"u128":       {U128Arg{Value: big.NewInt(5)}, append([]byte{2, 5}, make([]byte, 15)...)},
+		"u256":       {U256Arg{Value: u256}, append(append([]byte{8}, make([]byte, 31)...), 0x80)},
+		"serialized": {RawArg{1, 2}, []byte{9, 2, 1, 2}},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ser := bcs.NewSerializer()
+			serializeScriptArg(ser, tt.arg)
+			require.NoError(t, ser.Error())
+			assert.Equal(t, tt.want, ser.ToBytes())
+
+			des := bcs.NewDeserializer(tt.want)
+			assert.Equal(t, tt.arg, deserializeScriptArg(des))
+			require.NoError(t, des.Error())
+		})
+	}
+
+	for _, arg := range []any{U128Arg{}, U256Arg{}, U128Arg{Value: u256}, U256Arg{Value: big.NewInt(-1)}, (*AccountAddress)(nil)} {
+		ser := bcs.NewSerializer()
+		serializeScriptArg(ser, arg)
+		require.Error(t, ser.Error())
+	}
+}

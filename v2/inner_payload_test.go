@@ -121,16 +121,32 @@ func TestBuildTransaction_OrderlessDoesNotDoubleWrap(t *testing.T) {
 
 func TestWrapOrderless_SetsNonceOnExistingInnerWithoutOne(t *testing.T) {
 	t.Parallel()
-	// An inner payload that arrives without a nonce should have the supplied
-	// nonce applied in place, rather than being wrapped again.
+	// An inner payload that arrives without a nonce should get the supplied
+	// nonce without being wrapped again, and without changing the caller's payload.
 	inner := &TransactionInnerPayload{Executable: sampleEntryFunction()}
 	nonce := uint64(99)
 
-	wrapped := wrapOrderless(inner, &nonce)
+	wrapped, ok := wrapOrderless(inner, &nonce).(*TransactionInnerPayload)
 
-	assert.Same(t, inner, wrapped, "existing inner payload should be reused, not re-wrapped")
-	require.NotNil(t, inner.ReplayProtectionNonce)
-	assert.Equal(t, nonce, *inner.ReplayProtectionNonce)
+	require.True(t, ok)
+	assert.Same(t, inner.Executable, wrapped.Executable, "existing inner payload should not be re-wrapped")
+	require.NotNil(t, wrapped.ReplayProtectionNonce)
+	assert.Equal(t, nonce, *wrapped.ReplayProtectionNonce)
+	assert.Nil(t, inner.ReplayProtectionNonce, "the caller's payload must not change")
+}
+
+func TestBuildTransaction_OrderlessReusedPayload(t *testing.T) {
+	t.Parallel()
+	client := newTestClient(t, jsonHandler(nil))
+	payload := &TransactionInnerPayload{Executable: sampleEntryFunction()}
+
+	for _, nonce := range []uint64{1, 2} {
+		txn, err := client.BuildTransaction(context.Background(), AccountOne, payload, WithReplayProtectionNonce(nonce))
+		require.NoError(t, err)
+		inner, ok := txn.Payload.(*TransactionInnerPayload)
+		require.True(t, ok)
+		assert.Equal(t, nonce, *inner.ReplayProtectionNonce)
+	}
 }
 
 func TestTransactionInnerPayload_PayloadType(t *testing.T) {

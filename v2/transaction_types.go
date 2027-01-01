@@ -376,6 +376,8 @@ const (
 	ScriptArgU16      = 6
 	ScriptArgU32      = 7
 	ScriptArgU256     = 8
+	// ScriptArgSerialized is any other type, already BCS encoded: see [RawArg]
+	ScriptArgSerialized = 9
 )
 
 // serializeScriptArg serializes a script argument with its type tag.
@@ -396,6 +398,23 @@ func serializeScriptArg(ser *bcs.Serializer, arg any) {
 	case uint64:
 		ser.U8(ScriptArgU64)
 		ser.U64(v)
+	case U128Arg:
+		if v.Value == nil {
+			ser.SetError(errors.New("nil U128Arg"))
+			return
+		}
+		ser.U8(ScriptArgU128)
+		ser.U128(v.Value)
+	case U256Arg:
+		if v.Value == nil {
+			ser.SetError(errors.New("nil U256Arg"))
+			return
+		}
+		ser.U8(ScriptArgU256)
+		ser.U256(v.Value)
+	case RawArg:
+		ser.U8(ScriptArgSerialized)
+		ser.WriteBytes(v)
 	case []byte:
 		ser.U8(ScriptArgU8Vector)
 		ser.WriteBytes(v)
@@ -403,6 +422,10 @@ func serializeScriptArg(ser *bcs.Serializer, arg any) {
 		ser.U8(ScriptArgAddress)
 		ser.FixedBytes(v[:])
 	case *AccountAddress:
+		if v == nil {
+			ser.SetError(errors.New("nil address"))
+			return
+		}
 		ser.U8(ScriptArgAddress)
 		ser.FixedBytes((*v)[:])
 	default:
@@ -424,6 +447,12 @@ func deserializeScriptArg(des *bcs.Deserializer) any {
 		return des.U32()
 	case ScriptArgU64:
 		return des.U64()
+	case ScriptArgU128:
+		return U128Arg{Value: des.U128()}
+	case ScriptArgU256:
+		return U256Arg{Value: des.U256()}
+	case ScriptArgSerialized:
+		return RawArg(des.ReadBytes())
 	case ScriptArgU8Vector:
 		return des.ReadBytes()
 	case ScriptArgAddress:
